@@ -1,63 +1,78 @@
+# Compila Logit Browser para Windows con CEF y genera el .zip listo para usar.
+# Se ejecuta al subir a main, en pull requests y manualmente (workflow_dispatch).
 name: Compilar Logit Browser CEF (Windows)
 
 on:
-  workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
 
-      - name: Instalar Rust
+      - name: Instalar Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cachear dependencias de Cargo
+      - name: Cachear Cargo
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-cargo-
 
-      - name: Descargar CEF 158 (minimal, Windows x64)
+      - name: Descargar CEF 158 (Windows x64, minimal)
         shell: pwsh
         run: |
-          $url = "https://cef-builds.spotifycdn.com/cef_binary_158.0.2%2Bg5b1e9e1%2Bchromium-158.0.8109.0_windows64_minimal.tar.bz2"
-          Write-Host "Descargando CEF desde $url"
-          curl.exe -L -o cef.tar.bz2 $url
-          if ($LASTEXITCODE -ne 0) { throw "Fallo al descargar CEF" }
+          $cefVersion = "158.0.2+g5b1e9e1+chromium-158.0.8109.0"
+          $file = "cef_binary_${cefVersion}_windows64_minimal.tar.bz2"
+          $url = "https://cef-builds.spotifycdn.com/$([uri]::EscapeDataString($file))"
+          Write-Host "Descargando $url"
+          Invoke-WebRequest -Uri $url -OutFile cef.tar.bz2
           tar -xjf cef.tar.bz2
           $dir = Get-ChildItem -Directory -Filter "cef_binary_*" | Select-Object -First 1
-          if (-not $dir) { throw "No se encontró la carpeta de CEF tras descomprimir" }
           Rename-Item $dir.FullName "cef"
           "CEF_PATH=$PWD\cef" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "CEF_PATH=$PWD\cef"
 
-      - name: Compilar en modo release
+      - name: Descargar uBlock Origin
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api repos/gorhill/uBlock/releases/latest | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -like "uBlock0_*_chromium.zip" } | Select-Object -First 1
+          Write-Host "uBlock Origin $($rel.tag_name): $($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile ublock.zip
+          Expand-Archive -Path ublock.zip -DestinationPath ublock_ext -Force
+          $manifest = Get-ChildItem -Path ublock_ext -Recurse -Filter manifest.json | Select-Object -First 1
+          "UBO_PATH=$($manifest.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Compilar (release)
         shell: pwsh
         run: cargo build --release
 
-      - name: Preparar la carpeta de distribución
+      - name: Preparar carpeta de distribución
         shell: pwsh
         run: |
           $dist = "dist\LogitBrowser"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item "target\release\logit-browser.exe" $dist
-          $cefRelease = "$env:CEF_PATH\Release"
-          $cefResources = "$env:CEF_PATH\Resources"
-          Copy-Item "$cefRelease\*" $dist -Recurse -Force
-          Copy-Item "$cefResources\*" $dist -Recurse -Force
+          Copy-Item "$env:CEF_PATH\Release\*" $dist -Recurse -Force
+          Copy-Item "$env:CEF_PATH\Resources\*" $dist -Recurse -Force
           Remove-Item "$dist\*.lib" -ErrorAction SilentlyContinue
           Remove-Item "$dist\*.pdb" -ErrorAction SilentlyContinue
           if (Test-Path "assets") { Copy-Item "assets" $dist -Recurse -Force }
+          if ($env:UBO_PATH -and (Test-Path $env:UBO_PATH)) {
+            New-Item -ItemType Directory -Force -Path "$dist\extensions" | Out-Null
+            Copy-Item $env:UBO_PATH "$dist\extensions\ublock-origin" -Recurse -Force
+          }
           @"
           Logit Browser 2.0 (CEF 158 / Chromium 158)
           ==========================================
@@ -75,16 +90,9 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path "dist\LogitBrowser\*" -DestinationPath "LogitBrowser-Windows-x64.zip" -Force
 
-      - name: Subir el artefacto
+      - name: Subir artefacto
         uses: actions/upload-artifact@v4
         with:
           name: LogitBrowser-Windows-x64
           path: LogitBrowser-Windows-x64.zip
-          retention-days: 30
-
-      - name: Publicar Release (solo con etiqueta v*)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: LogitBrowser-Windows-x64.zip
-          generate_release_notes: true
+          if-no-files-found: error
