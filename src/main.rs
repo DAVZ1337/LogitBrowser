@@ -101,6 +101,19 @@ fn data_dir() -> PathBuf {
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
+/// Log de arranque en %APPDATA%\LogitBrowser\logitbrowser.log. Solo unas
+/// líneas por arranque: sirve para diagnosticar si la ventana no aparece.
+fn log_line(msg: &str) {
+    use std::io::Write;
+    let path = data_dir().join("logitbrowser.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{secs}] {msg}");
+    }
+}
 fn apply(c: &mut Config, k: &str, v: &str) {
     match k {
         "tema" => c.tema = v.into(),
@@ -1484,10 +1497,19 @@ wrap_window_delegate! {
     }
     impl PanelDelegate {}
     impl WindowDelegate {
+        fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect {
+            Rect { x: 80, y: 60, width: 1280, height: 820 }
+        }
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
             let window = window.clone();
+            log_line("ventana creada, mostrando");
             window.set_title(Some(&CefString::from("Logit Browser")));
+            // Mostrar ya, antes de crear vistas: si algo de lo de abajo
+            // tardara o fallara, la ventana existe y se ve igualmente.
+            window.set_bounds(Some(&Rect { x: 80, y: 60, width: 1280, height: 820 }));
+            window.show();
+            window.activate();
             let layout_settings = BoxLayoutSettings {
                 horizontal: 0,
                 default_flex: 0,
@@ -1547,6 +1569,12 @@ wrap_window_delegate! {
                 show_active(&self.inner);
             }
             window.show();
+            window.activate();
+            let b = window.bounds();
+            log_line(&format!(
+                "ventana visible={} bounds={}x{} en {},{}",
+                window.is_visible(), b.width, b.height, b.x, b.y
+            ));
         }
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             let mut st = self.inner.lock().unwrap();
@@ -1575,6 +1603,7 @@ wrap_browser_process_handler! {
     }
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            log_line("contexto CEF inicializado, creando ventana");
             let mut delegate = LogitWindowDelegate::new(self.inner.clone());
             window_create_top_level(Some(&mut delegate));
         }
@@ -1716,6 +1745,10 @@ fn register_default_browser() {
 }
 
 fn main() {
+    // Que un pánico no deje el proceso invisible sin explicación.
+    std::panic::set_hook(Box::new(|info| {
+        log_line(&format!("PANICO: {info}"));
+    }));
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = args::Args::new();
     let Some(cmd_line) = args.as_cmd_line() else {
@@ -1743,6 +1776,7 @@ fn main() {
         background_color: 0xFF14161A,
         ..Default::default()
     };
+    log_line("arranque 2.0.1: inicializando CEF");
     assert_eq!(
         initialize(
             Some(args.as_main_args()),

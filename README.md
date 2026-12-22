@@ -32,11 +32,10 @@ Sin cuentas, sin nube y sin telemetría: todo se guarda en local.
   activado por defecto: es el que bloquea anuncios y rastreadores.
   Se descarga durante la compilación desde su repositorio oficial
   (`uBlockOrigin/uBOL-home`), con versión fijada y SHA-256 verificado.
-- **uBlock Origin original 1.78.0** (Manifest V2) va desempaquetado en
-  [`extensions/uBlockOrigin/`](extensions/uBlockOrigin/), con su licencia
-  GPLv3. Chromium actual ya no ejecuta extensiones MV2, así que puede
-  aparecer desactivado en `chrome://extensions`; por eso el bloqueador
-  activo es Lite.
+- El código de **uBlock Origin original 1.78.0** (Manifest V2) se conserva
+  en [`extensions/uBlockOrigin/`](extensions/uBlockOrigin/) con su licencia
+  GPLv3, pero no se incluye en la compilación: Chromium actual ya no
+  ejecuta extensiones MV2.
 - uBlock se puede apagar en Ajustes o desde la página de Extensiones.
 
 ## Tamaño
@@ -50,11 +49,12 @@ CEF 158, solo idiomas español e inglés, ejecutable optimizado a tamaño
 
 ## Descargar
 
-La compilación se hace con GitHub Actions: en la pestaña **Actions** de
-este repositorio, la ejecución «Compilar Logit Browser CEF (Windows)»
-genera el artefacto **LOGIT-BROWSER-Windows-x64** con
-`LogitBrowser-Instalador.exe` y la carpeta `app/` (ejecutable + runtime
-de CEF).
+Descarga **`LogitBrowser-Instalador.exe`** desde la
+[última release](https://github.com/DAVZ1337/LogitBrowser/releases/latest)
+y ejecútalo: asistente en español, accesos directos en escritorio y
+menú Inicio, y opción de abrir el navegador al terminar. La compilación
+se hace con GitHub Actions y el instalador se verifica en el propio
+runner (instalación silenciosa y arranque) antes de publicar.
 
 El instalador no está firmado, así que Windows SmartScreen puede avisar:
 «Más información» → «Ejecutar de todas formas». Se instala solo para el
