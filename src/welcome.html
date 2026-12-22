@@ -1,0 +1,77 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+body{margin:0;min-height:100vh;background:__BG__;color:__TEXT__;display:flex;align-items:center;justify-content:center;padding:32px 18px}
+main{width:min(560px,95vw)}
+.dots{display:flex;gap:7px;margin-bottom:26px}
+.dots span{width:26px;height:4px;border-radius:2px;background:rgba(127,127,127,.3)}
+.dots span.on{background:__ACCENT__}
+h1{font-size:28px;margin:0 0 10px;font-weight:650;letter-spacing:-.4px}
+p{color:__MUTED__;line-height:1.55;margin:0 0 22px;font-size:15px}
+.step{display:none}.step.on{display:block}
+.card{background:__PANEL__;border:1px solid rgba(127,127,127,.15);border-radius:16px;padding:18px;margin-bottom:14px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0}
+.row b{font-size:14.5px}.row small{display:block;color:__MUTED__;margin-top:3px;font-size:12.5px;line-height:1.45}
+select{background:__BG__;color:__TEXT__;border:1px solid rgba(127,127,127,.3);border-radius:10px;padding:9px 12px;font-size:14px;min-width:180px}
+input[type=color]{width:52px;height:36px;border:0;background:transparent;cursor:pointer}
+input[type=checkbox]{width:21px;height:21px;accent-color:__ACCENT__;cursor:pointer}
+.btns{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap}
+button{background:__ACCENT__;color:#10131a;border:0;border-radius:12px;padding:12px 22px;font-size:14.5px;font-weight:650;cursor:pointer}
+button.ghost{background:transparent;color:__TEXT__;border:1px solid rgba(127,127,127,.35)}
+</style></head><body><main>
+<div class="dots"><span class="on"></span><span></span><span></span><span></span></div>
+
+<section class="step on">
+ <h1>Bienvenido a Logit Browser</h1>
+ <p>¿Quieres Logit Browser como navegador predeterminado? Te registro el navegador en Windows y te abro Ajustes para que lo elijas tú: Windows 11 no deja fijarlo sin que lo confirmes ahí.</p>
+ <div class="btns">
+  <button onclick="send('defaultbrowser');next(1)">Sí, abrir Ajustes de Windows</button>
+  <button class="ghost" onclick="next(1)">Ahora no</button>
+ </div>
+</section>
+
+<section class="step">
+ <h1>A tu gusto</h1>
+ <p>Tema, color y buscador. Puedes cambiarlo cuando quieras en Ajustes.</p>
+ <div class="card">
+  <div class="row"><b>Tema</b>
+   <select id="tema"><option value="oscuro">Oscuro</option><option value="negro">Negro puro</option><option value="claro">Claro</option></select></div>
+  <div class="row"><b>Color de acento</b><input type="color" id="acento"></div>
+  <div class="row"><b>Buscador</b>
+   <select id="buscador"><option value="duckduckgo">DuckDuckGo</option><option value="brave">Brave</option>
+   <option value="google">Google</option><option value="bing">Bing</option><option value="startpage">Startpage</option></select></div>
+ </div>
+ <div class="btns"><button onclick="next(2)">Seguir</button></div>
+</section>
+
+<section class="step">
+ <h1>Sin anuncios, de serie</h1>
+ <p>uBlock viene activado por defecto para bloquear anuncios y rastreadores.</p>
+ <div class="card">
+  <div class="row"><div><b>uBlock activado</b><small>Si lo apagas aquí, se aplica al reiniciar. También puedes desactivarlo en Extensiones.</small></div>
+  <input type="checkbox" id="ublock" checked></div>
+ </div>
+ <div class="btns"><button onclick="next(3)">Seguir</button></div>
+</section>
+
+<section class="step">
+ <h1>Todo listo</h1>
+ <p>Extensiones de Chrome desde el menú, tus datos solo en tu PC y la interfaz limpia que pediste. A navegar.</p>
+ <div class="btns"><button onclick="finish()">Empezar</button></div>
+</section>
+<script>
+const send=m=>{location.href='logit-cmd:'+encodeURIComponent(m);};
+const V=__VALUES__;
+document.getElementById('tema').value=V.tema;
+document.getElementById('acento').value=V.acento;
+document.getElementById('buscador').value=V.buscador;
+document.getElementById('ublock').checked=V.ublock==='1';
+function next(i){
+ document.querySelectorAll('.step').forEach((s,j)=>s.classList.toggle('on',j===i));
+ document.querySelectorAll('.dots span').forEach((s,j)=>s.classList.toggle('on',j<=i));
+}
+function finish(){
+ const lines=['tema','acento','buscador'].map(k=>k+'='+document.getElementById(k).value)
+  .concat(['ublock='+(document.getElementById('ublock').checked?'1':'0'),'bienvenida=1']);
+ send('welcome-done:'+lines.join('\n'));
+}
+</script></main></body></html>

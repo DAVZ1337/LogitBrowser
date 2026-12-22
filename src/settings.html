@@ -1,0 +1,80 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+body{margin:0;background:__BG__;color:__TEXT__;padding:44px 20px;display:flex;justify-content:center}
+main{width:min(620px,94vw)}
+h1{font-size:30px;margin:0 0 6px} p.sub{color:__MUTED__;margin:0 0 28px}
+.card{background:__PANEL__;border:1px solid rgba(127,127,127,.16);border-radius:18px;padding:8px 22px;margin-bottom:16px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:15px 0;border-bottom:1px solid rgba(127,127,127,.12)}
+.row:last-child{border-bottom:0}
+.row b{font-size:14.5px;font-weight:600}.row small{display:block;color:__MUTED__;margin-top:3px;font-size:12.5px}
+select,input[type=text]{background:__BG__;color:__TEXT__;border:1px solid rgba(127,127,127,.3);
+ border-radius:10px;padding:9px 12px;font-size:14px;min-width:190px}
+input[type=color]{width:52px;height:36px;border:0;background:transparent;cursor:pointer}
+input[type=checkbox]{width:20px;height:20px;accent-color:__ACCENT__;cursor:pointer}
+button{background:__ACCENT__;color:#10131a;border:0;border-radius:12px;padding:12px 22px;
+ font-size:14.5px;font-weight:650;cursor:pointer}
+button.ghost{background:transparent;color:#ff8a80;border:1px solid rgba(255,138,128,.4)}
+#ok{color:#7ee2a0;margin-left:14px;font-size:14px}
+.swatches{display:flex;gap:8px}.sw{width:26px;height:26px;border-radius:50%;cursor:pointer;border:2px solid transparent}
+</style></head><body><main>
+<h1>Ajustes</h1><p class="sub">Todo se guarda en tu PC, sin cuentas ni nube.</p>
+<div class="card">
+ <div class="row"><div><b>Tema</b><small>Oscuro estilo Helium, negro puro o claro</small></div>
+  <select id="tema"><option value="oscuro">Oscuro</option><option value="negro">Negro puro</option><option value="claro">Claro</option></select></div>
+ <div class="row"><div><b>Color de acento</b><small>Pestañas, botones y enlaces</small></div>
+  <div class="swatches" id="sw"></div><input type="color" id="acento"></div>
+ <div class="row"><div><b>Tamaño de la interfaz</b><small>Barra y texto, a tu gusto</small></div>
+  <select id="interfaz"><option value="pequena">Pequeña</option><option value="normal">Normal</option><option value="grande">Grande</option></select></div>
+ <div class="row"><div><b>Botón de inicio</b><small>La casita de la barra</small></div>
+  <input type="checkbox" id="btn_inicio"></div>
+ <div class="row"><div><b>Botón de marcador</b><small>La estrella de la barra</small></div>
+  <input type="checkbox" id="btn_estrella"></div>
+ <div class="row"><div><b>Barra de marcadores</b><small>Tus marcadores bajo la barra de direcciones</small></div>
+  <input type="checkbox" id="bmbar"></div>
+ <div class="row"><div><b>Barra compacta</b><small>Ocupa menos pantalla</small></div>
+  <input type="checkbox" id="compacto"></div>
+</div>
+<div class="card">
+ <div class="row"><div><b>Buscador</b><small>Para lo que escribas en la barra</small></div>
+  <select id="buscador"><option value="duckduckgo">DuckDuckGo</option><option value="brave">Brave</option>
+  <option value="google">Google</option><option value="bing">Bing</option><option value="startpage">Startpage</option></select></div>
+ <div class="row"><div><b>Página de inicio</b><small>Vacío = pantalla de Logit Browser</small></div>
+  <input type="text" id="inicio" placeholder="https://…"></div>
+ <div class="row"><div><b>Restaurar pestañas</b><small>Al abrir, recupera las pestañas de la sesión anterior</small></div>
+  <input type="checkbox" id="restaurar"></div>
+</div>
+<div class="card">
+ <div class="row"><div><b>Extensiones</b><small>Chrome Web Store y chrome://extensions, como en Chrome. Las desempaquetadas van en la carpeta «extensiones» de tus datos y cargan al abrir.</small></div>
+  <button class="plain" id="ext">Abrir</button></div>
+ <div class="row"><div><b>Carpeta de extensiones propias</b><small>Deja ahí cada extensión en su carpeta (con manifest.json) y reinicia</small></div>
+  <button class="plain" id="extfolder">Abrir carpeta</button></div>
+ <div class="row"><div><b>uBlock Origin Lite de serie</b><small>Bloquea anuncios y rastreadores. El cambio se aplica al reiniciar.</small></div>
+  <input type="checkbox" id="ublock"></div>
+ <div class="row"><div><b>Bienvenida</b><small>Repetir el asistente de primer arranque</small></div>
+  <button class="plain" id="welcome">Abrir</button></div>
+</div>
+<div class="card">
+ <div class="row"><div><b>Borrar datos de navegación</b><small>Cookies, caché e historial de sesión</small></div>
+  <button class="ghost" id="wipe">Borrar</button></div>
+</div>
+<button id="save">Guardar</button><span id="ok"></span>
+<script>
+const send=m=>{location.href='logit-cmd:'+encodeURIComponent(m);};
+const V=__VALUES__;
+for(const k of['tema','buscador','inicio','acento','interfaz'])document.getElementById(k).value=V[k];
+for(const k of['compacto','restaurar','btn_inicio','btn_estrella','bmbar','ublock'])document.getElementById(k).checked=V[k]==='1';
+['#8ab4f8','#7ee2a0','#f8c48a','#f88ab4','#b48af8','#8ae8f8'].forEach(c=>{
+ const d=document.createElement('div');d.className='sw';d.style.background=c;
+ d.onclick=()=>document.getElementById('acento').value=c;
+ document.getElementById('sw').appendChild(d);});
+document.getElementById('save').onclick=()=>{
+ const lines=['tema','acento','buscador','inicio','interfaz'].map(k=>k+'='+document.getElementById(k).value)
+  .concat(['compacto','restaurar','btn_inicio','btn_estrella','bmbar','ublock'].map(k=>k+'='+(document.getElementById(k).checked?'1':'0')));
+ send('set:'+lines.join('\n'));
+ document.getElementById('ok').textContent='Guardado ✓';};
+document.getElementById('welcome').onclick=()=>send('welcome');
+document.getElementById('ext').onclick=()=>send('extensions');
+document.getElementById('extfolder').onclick=()=>send('extfolder');
+document.getElementById('wipe').onclick=()=>{
+ if(confirm('¿Borrar cookies, caché e historial?'))send('wipe');};
+</script></main></body></html>

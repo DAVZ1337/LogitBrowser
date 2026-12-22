@@ -1,0 +1,178 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;font-family:"Segoe UI",system-ui,sans-serif;user-select:none}
+body{background:__BG__;color:__TEXT__;overflow:hidden;height:100vh;display:flex;flex-direction:column}
+#tabs{display:flex;align-items:flex-end;gap:4px;padding:6px 8px 0;height:__TABH__px;flex:none}
+.tab{display:flex;align-items:center;gap:7px;max-width:210px;min-width:44px;flex:0 1 210px;padding:7px 10px;
+ background:transparent;border-radius:10px 10px 0 0;color:__MUTED__;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.tab.on{background:__PANEL__;color:__TEXT__}
+.tab .t{overflow:hidden;text-overflow:ellipsis;flex:1}
+.tab .x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:12px;padding:1px 4px;border-radius:6px}
+.tab .x:hover{background:rgba(127,127,127,.25)}
+.tab.sleep{opacity:.55}
+.tab img{width:15px;height:15px;border-radius:4px;flex:none}
+.dot{width:7px;height:7px;border-radius:50%;background:__ACCENT__;flex:none}
+.dot.sleep{background:__MUTED__}
+#new{border:0;background:transparent;color:__MUTED__;font-size:18px;cursor:pointer;padding:4px 9px;border-radius:8px}
+#new:hover{background:__PANEL__;color:__TEXT__}
+#bar{background:__PANEL__;display:flex;align-items:center;gap:4px;padding:6px 8px;flex:none}
+.btn{border:0;background:transparent;color:__TEXT__;width:34px;height:34px;border-radius:9px;font-size:16px;cursor:pointer;flex:none;position:relative}
+.btn:hover{background:rgba(127,127,127,.18)} .btn:active{transform:scale(.94)}
+.btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+#star.on svg{fill:__ACCENT__;stroke:__ACCENT__}
+#dlbadge{position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:50%;background:__ACCENT__;display:none}
+#addr{flex:1;height:34px;border:1.5px solid transparent;border-radius:17px;background:__BG__;
+ color:__TEXT__;padding:0 16px;font-size:__FS__px;outline:none;user-select:text}
+#addr:focus{border-color:__ACCENT__}
+#bmbar{display:none;gap:4px;padding:0 10px 7px;background:__PANEL__;flex-wrap:wrap;flex:none}
+.bm{background:transparent;border:0;color:__MUTED__;font-size:12.5px;padding:4px 10px;border-radius:8px;cursor:pointer;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bm:hover{background:rgba(127,127,127,.16);color:__TEXT__}
+.panel{display:none;background:__PANEL__;border-top:1px solid rgba(127,127,127,.14);padding:8px;flex:none}
+.mi{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;background:transparent;
+ border:0;color:__TEXT__;font-size:13.5px;padding:9px 12px;border-radius:9px;cursor:pointer}
+.mi:hover{background:rgba(127,127,127,.16)} .mi small{color:__MUTED__}
+.sep{height:1px;background:rgba(127,127,127,.14);margin:6px 4px}
+#suggest .mi{justify-content:flex-start;gap:10px} #suggest .u{color:__MUTED__;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+#find{display:none;align-items:center;gap:6px;background:__PANEL__;border-top:1px solid rgba(127,127,127,.14);padding:7px 10px;flex:none}
+#findq{flex:1;height:32px;border:1.5px solid rgba(127,127,127,.25);border-radius:9px;background:__BG__;
+ color:__TEXT__;padding:0 12px;font-size:13.5px;outline:none;user-select:text}
+#findq:focus{border-color:__ACCENT__}
+#load{width:0;height:2px;background:__ACCENT__;transition:width .25s;flex:none}
+.zoomrow{display:flex;align-items:center;justify-content:space-between;padding:4px 12px;font-size:13.5px}
+.zoomrow button{width:32px;height:30px;border-radius:8px;border:0;background:rgba(127,127,127,.14);color:__TEXT__;cursor:pointer;font-size:15px}
+</style></head><body>
+<div id="tabs"></div>
+<div id="bar">
+ <button class="btn" title="Atrás (Alt+←)" onclick="send('back')"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+ <button class="btn" title="Adelante (Alt+→)" onclick="send('forward')"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+ <button class="btn" title="Recargar (F5)" onclick="send('reload')"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
+ <button class="btn" id="homebtn" style="__SHOWHOME__" title="Inicio" onclick="send('home')"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-6v-6H10v6H4z"/></svg></button>
+ <input id="addr" spellcheck="false" autocomplete="off" placeholder="Buscar o escribir una dirección">
+ <button class="btn" id="star" style="__SHOWSTAR__" title="Guardar marcador (Ctrl+D)" onclick="send('bookmark')"><svg viewBox="0 0 24 24"><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z"/></svg></button>
+ <button class="btn" title="Descargas" onclick="cmd('downloads')"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg><span id="dlbadge"></span></button>
+ <button class="btn" title="Menú" onclick="toggleMenu()"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>
+</div>
+<div id="bmbar"></div>
+<div id="suggest" class="panel"></div>
+<div id="find">
+ <input id="findq" placeholder="Buscar en esta página" spellcheck="false">
+ <button class="btn" title="Anterior" onclick="findStep(false)">↑</button>
+ <button class="btn" title="Siguiente (Intro)" onclick="findStep(true)">↓</button>
+ <button class="btn" title="Cerrar (Esc)" onclick="closeFind()">✕</button>
+</div>
+<div id="menu" class="panel">
+ <button class="mi" onclick="cmd('newtab')">Nueva pestaña <small>Ctrl+T</small></button>
+ <button class="mi" onclick="cmd('key:ctrl+shift+n')">Ventana de incógnito <small>Ctrl+Mayús+N</small></button>
+ <button class="mi" onclick="cmd('key:ctrl+shift+t')">Reabrir pestaña cerrada <small>Ctrl+Mayús+T</small></button>
+ <div class="sep"></div>
+ <button class="mi" onclick="cmd('history')">Historial <small>Ctrl+H</small></button>
+ <button class="mi" onclick="cmd('downloads')">Descargas</button>
+ <button class="mi" onclick="cmd('bookmarks')">Marcadores</button>
+ <button class="mi" onclick="openFind()">Buscar en la página <small>Ctrl+F</small></button>
+ <div class="sep"></div>
+ <div class="zoomrow"><span>Zoom</span><span>
+   <button onclick="send('zoom:-')">−</button>
+   <button id="zoomval" style="width:58px" onclick="send('zoom:0')">100%</button>
+   <button onclick="send('zoom:+')">+</button></span></div>
+ <button class="mi" onclick="cmd('print')">Imprimir <small>Ctrl+P</small></button>
+ <button class="mi" onclick="cmd('fullscreen')">Pantalla completa <small>F11</small></button>
+ <div class="sep"></div>
+ <button class="mi" onclick="cmd('extensions')">Extensiones</button>
+ <button class="mi" onclick="cmd('webstore')">Chrome Web Store</button>
+ <div class="sep"></div>
+ <button class="mi" onclick="cmd('welcome')">Bienvenida</button>
+ <button class="mi" onclick="cmd('settings')">Ajustes</button>
+</div>
+<div id="tabmenu" class="panel">
+ <button class="mi" onclick="tabCmd('reloadtab')">Recargar pestaña</button>
+ <button class="mi" onclick="tabCmd('duptab')">Duplicar pestaña</button>
+ <button class="mi" onclick="tabCmd('closeothers')">Cerrar las demás</button>
+ <button class="mi" onclick="tabCmd('close')">Cerrar pestaña</button>
+</div>
+<div id="load"></div>
+<script>
+const send=m=>{location.href='logit-cmd:'+encodeURIComponent(m);};
+const $=id=>document.getElementById(id);
+const addr=$('addr');
+let overlay=0, tabMenuIdx=0;
+function setOverlay(px){ if(px!==overlay){overlay=px;send('overlay:'+px);} }
+function hidePanels(){ for(const id of['menu','tabmenu','suggest'])$(id).style.display='none';
+ $('find').style.display='none'; }
+function closeAll(){ hidePanels(); setOverlay(0); }
+function cmd(m){ closeAll(); send(m); }
+function toggleMenu(){ const open=$('menu').style.display==='block'; hidePanels();
+ if(!open){ $('menu').style.display='block'; setOverlay(550); } else setOverlay(0); }
+function openFind(){ hidePanels(); $('find').style.display='flex'; setOverlay(48);
+ setTimeout(()=>{$('findq').focus();$('findq').select();},30); }
+window.openFind=openFind;
+function closeFind(){ closeAll(); send('findclear'); }
+function findStep(next){ const q=$('findq').value; if(q)send('find:'+(next?'1':'0')+':'+q); }
+$('findq').addEventListener('keydown',e=>{
+ if(e.key==='Enter')findStep(!e.shiftKey);
+ if(e.key==='Escape')closeFind();
+});
+$('findq').addEventListener('input',()=>findStep(true));
+addr.addEventListener('keydown',e=>{
+ if(e.key==='Enter'){ closeAll(); send('go:'+addr.value); addr.blur(); }
+ if(e.key==='Escape'){ closeAll(); addr.blur(); }
+});
+let sugTimer=null;
+addr.addEventListener('input',()=>{ clearTimeout(sugTimer);
+ sugTimer=setTimeout(()=>{ if(addr.value.trim().length>1)send('suggest:'+addr.value);
+  else closeAll(); },120); });
+addr.addEventListener('blur',()=>setTimeout(()=>{ if($('suggest').style.display==='block')closeAll(); },180));
+window.__suggest=items=>{
+ const box=$('suggest'); box.innerHTML='';
+ if(!items.length){ closeAll(); return; }
+ items.forEach(it=>{ const b=document.createElement('button'); b.className='mi';
+  b.innerHTML='<span></span><span class="u"></span>';
+  b.children[0].textContent=it.t; b.children[1].textContent=it.u;
+  b.onmousedown=e=>{ e.preventDefault(); closeAll(); send('go:'+it.u); };
+  box.appendChild(b); });
+ hidePanels(); box.style.display='block'; setOverlay(items.length*40+16);
+};
+window.focusAddress=()=>{ addr.focus(); addr.select(); };
+function tabCmd(m){ closeAll(); send(m+':'+tabMenuIdx); }
+window.__setState=s=>{
+ const tabs=$('tabs'); tabs.innerHTML='';
+ s.tabs.forEach((t,i)=>{
+  const d=document.createElement('div');
+  d.className='tab'+(i===s.active?' on':'')+(t.sleep?' sleep':'');
+  d.title=t.title; d.draggable=true;
+  const icon=t.favicon?'<img src="'+t.favicon+'" onerror="this.outerHTML=\'<span class=dot></span>\'">'
+    :'<span class="dot'+(t.sleep?' sleep':'')+'"></span>';
+  d.innerHTML=icon+'<span class="t"></span><button class="x">✕</button>';
+  d.querySelector('.t').textContent=(t.incognito?'Incógnito · ':'')+(t.title||'Nueva pestaña');
+  d.onclick=()=>send('switch:'+i);
+  d.querySelector('.x').onclick=e=>{e.stopPropagation();send('close:'+i);};
+  d.onauxclick=e=>{if(e.button===1)send('close:'+i);};
+  d.oncontextmenu=e=>{ e.preventDefault(); tabMenuIdx=i; hidePanels();
+    $('tabmenu').style.display='block'; setOverlay(190); };
+  d.ondragstart=e=>e.dataTransfer.setData('text/plain',String(i));
+  d.ondragover=e=>e.preventDefault();
+  d.ondrop=e=>{ e.preventDefault(); send('move:'+e.dataTransfer.getData('text/plain')+':'+i); };
+  tabs.appendChild(d);
+ });
+ const n=document.createElement('button'); n.id='new'; n.textContent='+';
+ n.title='Nueva pestaña (Ctrl+T)'; n.onclick=()=>send('newtab'); tabs.appendChild(n);
+ if(document.activeElement!==addr)addr.value=s.url||'';
+ $('star').className='btn'+(s.bookmarked?' on':'');
+ $('load').style.width=s.loading?'70%':'0';
+ $('dlbadge').style.display=s.downloading?'block':'none';
+ $('zoomval').textContent=s.zoom+'%';
+ const bm=$('bmbar');
+ if(s.bmbar&&s.bookmarks.length){ bm.style.display='flex'; bm.innerHTML='';
+  s.bookmarks.forEach(b=>{ const btn=document.createElement('button'); btn.className='bm';
+   btn.textContent=b.t; btn.title=b.u; btn.onclick=()=>send('go:'+b.u); bm.appendChild(btn); });
+ } else bm.style.display='none';
+};
+document.addEventListener('keydown',e=>{
+ const k=e.key.toLowerCase();
+ if(e.ctrlKey&&k==='l'){e.preventDefault();focusAddress();}
+ else if(e.ctrlKey&&k==='f'){e.preventDefault();openFind();}
+ else if(e.key==='Escape')closeAll();
+ else if(e.ctrlKey&&e.shiftKey&&k==='t'){e.preventDefault();send('key:ctrl+shift+t');}
+ else if(e.ctrlKey&&e.shiftKey&&k==='n'){e.preventDefault();send('key:ctrl+shift+n');}
+ else if(e.ctrlKey&&['t','w','r','d','h','p'].includes(k)){e.preventDefault();send('key:ctrl+'+k);}
+ else if(e.key==='F11'){e.preventDefault();send('fullscreen');}
+});
+</script></body></html>

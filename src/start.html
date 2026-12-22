@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+body{margin:0;min-height:100vh;background:__BG__;color:__TEXT__;display:flex;flex-direction:column;
+ align-items:center;justify-content:center;gap:26px;padding:40px 20px}
+h1{font-size:30px;font-weight:600;font-weight:650;letter-spacing:-1px;margin:0}
+#clock{color:__MUTED__;font-size:15px;margin-top:-16px}
+#q{width:min(620px,92vw);height:52px;border-radius:26px;border:1.5px solid rgba(127,127,127,.25);
+ background:__PANEL__;color:__TEXT__;font-size:16px;padding:0 24px;outline:none}
+#q:focus{border-color:__ACCENT__}
+#bm{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;max-width:760px}
+.chip{background:__PANEL__;color:__TEXT__;border:1px solid rgba(127,127,127,.18);border-radius:14px;
+ padding:11px 17px;font-size:14px;cursor:pointer}
+.chip:hover{border-color:__ACCENT__;transform:translateY(-1px)}
+small{color:__MUTED__}
+</style></head><body>
+<h1>Logit Browser</h1>
+<div id="clock"></div>
+<input id="q" placeholder="Buscar en __ENGINE__ o escribir una dirección" autofocus spellcheck="false">
+<div id="bm">__BOOKMARKS__</div>
+<script>
+const send=m=>{location.href='logit-cmd:'+encodeURIComponent(m);};
+const q=document.getElementById('q');
+q.addEventListener('keydown',e=>{if(e.key==='Enter'&&q.value.trim())send('go:'+q.value);});
+document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>send('go:'+c.dataset.url));
+const tick=()=>{const d=new Date();
+ document.getElementById('clock').textContent=
+ d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'})+' · '+
+ d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});};
+tick();setInterval(tick,20000);
+</script></body></html>
