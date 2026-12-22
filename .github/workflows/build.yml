@@ -134,9 +134,14 @@ jobs:
           # Arrancar la app unos segundos: el proceso debe vivir, crear su
           # carpeta de datos y dejar en el log que la ventana es visible.
           $app = Start-Process (Join-Path $inst 'LogitBrowser.exe') -PassThru
-          Start-Sleep -Seconds 10
-          $alive = Get-Process -Id $app.Id -ErrorAction SilentlyContinue
           $log = Join-Path $env:APPDATA 'LogitBrowser\logitbrowser.log'
+          # Primera vez con CEF + Defender puede tardar: esperar hasta 40 s
+          # a que el log diga que la ventana es visible.
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Seconds 1
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'ventana visible=1' -Quiet)) { break }
+          }
+          $alive = Get-Process -Id $app.Id -ErrorAction SilentlyContinue
           if (Test-Path $log) { Get-Content $log }
           Get-Process LogitBrowser -ErrorAction SilentlyContinue | Stop-Process -Force
           if (-not $alive) { throw "LogitBrowser.exe murió al arrancar" }
