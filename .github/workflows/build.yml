@@ -12,8 +12,6 @@ permissions:
   contents: read
 
 env:
-  UBO_VERSION: "1.78.0"
-  UBO_SHA256: "7f2eed1dd9ad6e8d50b7dedfd483c476afa4ae7284cf1dac00472f6460eeb50e"
   UBOL_VERSION: "2026.1218.1630"
   UBOL_SHA256: "2d2e82a714af645f79a7701dc145f4a0bbf75f966df007bc3830b123f62b14c7"
 
@@ -89,14 +87,12 @@ jobs:
               if (Test-Path $src) { Copy-Item $src dist/app/locales/ }
             }
           }
-          # uBlock Origin original (MV2) ya desempaquetado en el paso anterior.
           Copy-Item extensions/README.md dist/app/extensions/
           @"
-          Logit Browser 2.0 (CEF 158, Chrome runtime)
+          Logit Browser 2.0.5 (CEF 158, Chrome runtime)
           Commit: $env:GITHUB_SHA
           Fecha: $(Get-Date -Format o)
           Rust: $(rustc --version)
-          uBlock Origin: 1.78.0 (MV2, en el código)
           uBlock Origin Lite: $env:UBOL_VERSION (MV3, bloqueador activo)
           "@ | Set-Content dist/app/BUILD-INFO.txt
           Get-ChildItem dist/app -Recurse | Measure-Object Length -Sum
@@ -106,9 +102,49 @@ jobs:
         shell: pwsh
         run: |
           choco install nsis -y --no-progress
+          # El icono vive en el repo como base64 (solo se sube texto).
+          $b64 = Get-Content assets/icon.ico.b64 -Raw
+          [IO.File]::WriteAllBytes("assets/icon.ico", [Convert]::FromBase64String($b64))
           & "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
           if (-not (Test-Path dist/LogitBrowser-Instalador.exe)) { throw "No se generó el instalador" }
           Get-Item dist/LogitBrowser-Instalador.exe | Format-List Name, Length
+
+      - name: Verificar instalador y arranque (instalación silenciosa)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/LogitBrowser-Instalador.exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "El instalador silencioso salió con código $($p.ExitCode)" }
+          $inst = Join-Path $env:LOCALAPPDATA 'LogitBrowser'
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $checks = @(
+            (Join-Path $inst 'LogitBrowser.exe'),
+            (Join-Path $inst 'libcef.dll'),
+            (Join-Path $inst 'Desinstalar.exe'),
+            (Join-Path $desktop 'Logit Browser.lnk'),
+            (Join-Path $programs 'Logit Browser\Logit Browser.lnk')
+          )
+          foreach ($c in $checks) {
+            if (-not (Test-Path $c)) { throw "Falta tras instalar: $c" }
+            Write-Host "OK $c"
+          }
+          $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LogitBrowser' -ErrorAction SilentlyContinue
+          if (-not $reg) { throw "Falta la clave de desinstalación en HKCU" }
+          Write-Host "OK registro de desinstalación: $($reg.DisplayName) $($reg.DisplayVersion)"
+          # Arrancar la app unos segundos: el proceso debe vivir, crear su
+          # carpeta de datos y dejar en el log que la ventana es visible.
+          $app = Start-Process (Join-Path $inst 'LogitBrowser.exe') -PassThru
+          Start-Sleep -Seconds 10
+          $alive = Get-Process -Id $app.Id -ErrorAction SilentlyContinue
+          $log = Join-Path $env:APPDATA 'LogitBrowser\logitbrowser.log'
+          if (Test-Path $log) { Get-Content $log }
+          Get-Process LogitBrowser -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $alive) { throw "LogitBrowser.exe murió al arrancar" }
+          if (-not (Test-Path $log)) { throw "La app no creó su log de arranque" }
+          if (-not (Select-String -Path $log -Pattern 'ventana visible=1' -Quiet)) {
+            throw "La ventana no consta visible en el log de arranque"
+          }
+          Write-Host "OK arranque: proceso vivo y ventana visible"
 
       - name: Subir artefacto
         uses: actions/upload-artifact@v4
