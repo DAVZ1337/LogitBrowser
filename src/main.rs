@@ -1758,6 +1758,9 @@ fn main() {
         return;
     };
     let is_browser_process = cmd_line.has_switch(Some(&CefString::from("type"))) != 1;
+    if is_browser_process {
+        log_line("arranque 2.0.5: proceso principal");
+    }
     let shared: Shared = Arc::new(Mutex::new(State::new()));
     let mut app = LogitApp::new(shared.clone());
     let ret = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
