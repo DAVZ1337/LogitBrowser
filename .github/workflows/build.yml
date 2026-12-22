@@ -1,98 +1,133 @@
-# Compila Logit Browser para Windows con CEF y genera el .zip listo para usar.
-# Se ejecuta al subir a main, en pull requests y manualmente (workflow_dispatch).
 name: Compilar Logit Browser CEF (Windows)
 
+# CEF 158 vía el crate Rust `cef` (distribución minimal, la descarga su
+# build script). Sin CMake/Ninja/SDK extra: solo Rust estable + MSVC del runner.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UBO_VERSION: "1.78.0"
+  UBO_SHA256: "7f2eed1dd9ad6e8d50b7dedfd483c476afa4ae7284cf1dac00472f6460eeb50e"
+  UBOL_VERSION: "2026.1218.1630"
+  UBOL_SHA256: "2d2e82a714af645f79a7701dc145f4a0bbf75f966df007bc3830b123f62b14c7"
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Descargar el código
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Instalar Rust (stable)
+      - name: Instalar Rust estable
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cachear Cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          targets: x86_64-pc-windows-msvc
 
-      - name: Descargar CEF 158 (Windows x64, minimal)
+      - name: Versiones
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Comprobación
+        run: cargo check --release --target x86_64-pc-windows-msvc
+
+      - name: Compilar release (descarga CEF 158 minimal)
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Descargar uBlock Origin Lite oficial y verificar checksum
         shell: pwsh
         run: |
-          $cefVersion = "158.0.2+g5b1e9e1+chromium-158.0.8109.0"
-          $file = "cef_binary_${cefVersion}_windows64_minimal.tar.bz2"
-          $url = "https://cef-builds.spotifycdn.com/$([uri]::EscapeDataString($file))"
-          Write-Host "Descargando $url"
-          Invoke-WebRequest -Uri $url -OutFile cef.tar.bz2
-          tar -xjf cef.tar.bz2
-          $dir = Get-ChildItem -Directory -Filter "cef_binary_*" | Select-Object -First 1
-          Rename-Item $dir.FullName "cef"
-          "CEF_PATH=$PWD\cef" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $url = "https://github.com/uBlockOrigin/uBOL-home/releases/download/$env:UBOL_VERSION/uBOLite_$env:UBOL_VERSION.chromium.zip"
+          Invoke-WebRequest $url -OutFile ubol.zip
+          $hash = (Get-FileHash ubol.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:UBOL_SHA256) { throw "SHA-256 de uBlock Origin Lite no coincide: $hash" }
+          New-Item -ItemType Directory -Force dist/app/extensions/ublock-origin-lite | Out-Null
+          Expand-Archive ubol.zip -DestinationPath dist/app/extensions/ublock-origin-lite -Force
+          if (-not (Test-Path dist/app/extensions/ublock-origin-lite/manifest.json)) { throw "uBOL sin manifest.json" }
 
-      - name: Descargar uBlock Origin
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $rel = gh api repos/gorhill/uBlock/releases/latest | ConvertFrom-Json
-          $asset = $rel.assets | Where-Object { $_.name -like "uBlock0_*_chromium.zip" } | Select-Object -First 1
-          Write-Host "uBlock Origin $($rel.tag_name): $($asset.name)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile ublock.zip
-          Expand-Archive -Path ublock.zip -DestinationPath ublock_ext -Force
-          $manifest = Get-ChildItem -Path ublock_ext -Recurse -Filter manifest.json | Select-Object -First 1
-          "UBO_PATH=$($manifest.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: Compilar (release)
-        shell: pwsh
-        run: cargo build --release
-
-      - name: Preparar carpeta de distribución
+      - name: Descargar uBlock Origin original oficial y verificar checksum
         shell: pwsh
         run: |
-          $dist = "dist\LogitBrowser"
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          Copy-Item "target\release\logit-browser.exe" $dist
-          Copy-Item "$env:CEF_PATH\Release\*" $dist -Recurse -Force
-          Copy-Item "$env:CEF_PATH\Resources\*" $dist -Recurse -Force
-          Remove-Item "$dist\*.lib" -ErrorAction SilentlyContinue
-          Remove-Item "$dist\*.pdb" -ErrorAction SilentlyContinue
-          if (Test-Path "assets") { Copy-Item "assets" $dist -Recurse -Force }
-          if ($env:UBO_PATH -and (Test-Path $env:UBO_PATH)) {
-            New-Item -ItemType Directory -Force -Path "$dist\extensions" | Out-Null
-            Copy-Item $env:UBO_PATH "$dist\extensions\ublock-origin" -Recurse -Force
+          # El código de uBlock va en extensions/uBlockOrigin; el paquete
+          # oficial verificado aporta también sus imágenes y fuentes.
+          $url = "https://github.com/gorhill/uBlock/releases/download/$env:UBO_VERSION/uBlock0_$env:UBO_VERSION.chromium.zip"
+          Invoke-WebRequest $url -OutFile ubo.zip
+          $hash = (Get-FileHash ubo.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:UBO_SHA256) { throw "SHA-256 de uBlock Origin no coincide: $hash" }
+          New-Item -ItemType Directory -Force dist/app/extensions/uBlockOrigin | Out-Null
+          Expand-Archive ubo.zip -DestinationPath dist/app/extensions/uBlockOrigin -Force
+          if (-not (Test-Path dist/app/extensions/uBlockOrigin/manifest.json)) { throw "uBlock sin manifest.json" }
+
+      - name: Empaquetar app + runtime CEF recortado
+        shell: pwsh
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/LogitBrowser.exe"
+          if (-not (Test-Path $exe)) { throw "No se generó LogitBrowser.exe" }
+          $libcef = Get-ChildItem target -Recurse -Filter libcef.dll | Select-Object -First 1
+          if (-not $libcef) { throw "No se encontró libcef.dll del runtime CEF" }
+          $cefDir = $libcef.Directory.FullName
+          Write-Host "Runtime CEF en: $cefDir"
+          Copy-Item $exe dist/app/
+          # Runtime necesario junto al exe. Se conservan vk_swiftshader,
+          # vulkan-1 y d3dcompiler_47: quitarlos rompe WebGL/GPU en PCs
+          # sin GPU decente. Sin .pdb ni archivos de test/ejemplos.
+          $runtime = @(
+            "libcef.dll","chrome_elf.dll","libEGL.dll","libGLESv2.dll",
+            "d3dcompiler_47.dll","vk_swiftshader.dll","vk_swiftshader_icd.json",
+            "vulkan-1.dll","icudtl.dat","snapshot_blob.bin",
+            "v8_context_snapshot.bin","chrome_100_percent.pak",
+            "chrome_200_percent.pak","resources.pak"
+          )
+          foreach ($f in $runtime) {
+            $src = Join-Path $cefDir $f
+            if (-not (Test-Path $src)) {
+              $alt = Get-ChildItem $cefDir -Recurse -Filter $f | Select-Object -First 1
+              if ($alt) { $src = $alt.FullName }
+            }
+            if (Test-Path $src) { Copy-Item $src dist/app/ }
+            elseif ($f -eq "libcef.dll") { throw "Falta libcef.dll" }
+            else { Write-Host "Aviso: no está $f, se sigue sin él" }
           }
+          # Locales: solo español e inglés.
+          $locales = Get-ChildItem $cefDir -Recurse -Directory -Filter locales | Select-Object -First 1
+          if ($locales) {
+            New-Item -ItemType Directory -Force dist/app/locales | Out-Null
+            foreach ($l in @("es.pak","es-419.pak","en-US.pak","en-GB.pak")) {
+              $src = Join-Path $locales.FullName $l
+              if (Test-Path $src) { Copy-Item $src dist/app/locales/ }
+            }
+          }
+          # uBlock Origin original (MV2) ya desempaquetado en el paso anterior.
+          Copy-Item extensions/README.md dist/app/extensions/
           @"
-          Logit Browser 2.0 (CEF 158 / Chromium 158)
-          ==========================================
+          Logit Browser 2.0 (CEF 158, Chrome runtime)
+          Commit: $env:GITHUB_SHA
+          Fecha: $(Get-Date -Format o)
+          Rust: $(rustc --version)
+          uBlock Origin: 1.78.0 (MV2, en el código)
+          uBlock Origin Lite: $env:UBOL_VERSION (MV3, bloqueador activo)
+          "@ | Set-Content dist/app/BUILD-INFO.txt
+          Get-ChildItem dist/app -Recurse | Measure-Object Length -Sum
+          Get-ChildItem dist/app | Format-Table Name, Length
 
-          Ejecuta logit-browser.exe para abrir el navegador.
-          Mantén todos los archivos de esta carpeta juntos: el ejecutable
-          necesita las DLL y los recursos de CEF que están a su lado.
-
-          Atajos: Ctrl+T pestaña nueva, Ctrl+W cerrar, Ctrl+L barra de
-          direcciones, Ctrl+F buscar, Ctrl+Shift+N incógnito, F12 DevTools.
-          "@ | Set-Content "$dist\LEEME.txt" -Encoding utf8
-          Get-ChildItem $dist | Format-Table Name, Length
-
-      - name: Comprimir en ZIP
+      - name: Instalar NSIS y crear instalador (LZMA sólido)
         shell: pwsh
-        run: Compress-Archive -Path "dist\LogitBrowser\*" -DestinationPath "LogitBrowser-Windows-x64.zip" -Force
+        run: |
+          choco install nsis -y --no-progress
+          & "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
+          if (-not (Test-Path dist/LogitBrowser-Instalador.exe)) { throw "No se generó el instalador" }
+          Get-Item dist/LogitBrowser-Instalador.exe | Format-List Name, Length
 
       - name: Subir artefacto
         uses: actions/upload-artifact@v4
         with:
-          name: LogitBrowser-Windows-x64
-          path: LogitBrowser-Windows-x64.zip
+          name: LOGIT-BROWSER-Windows-x64
+          path: |
+            dist/LogitBrowser-Instalador.exe
+            dist/app/**
           if-no-files-found: error
