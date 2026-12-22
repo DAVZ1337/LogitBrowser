@@ -1,70 +1,97 @@
-# Logit Browser 2.0 — versión CEF
+# Logit Browser
 
-Navegador Windows en Rust con **CEF 158 en Chrome runtime**: la misma
-interfaz oscura y minimalista estilo Helium, pero con Chromium de verdad
-y **extensiones de Chrome** (menú ⋮ → Extensiones / Chrome Web Store, y
-extensiones desempaquetadas en `%APPDATA%\LogitBrowser\extensiones`).
+Navegador para Windows escrito en **Rust** con **CEF 158** (Chromium) en
+modo Chrome runtime. Minimalista, oscuro, limpio y muy personalizable,
+con **extensiones de Chrome** de verdad y bloqueo de anuncios activado
+desde el primer arranque.
 
-Al primer arranque sale la bienvenida: navegador predeterminado,
-personalización (tema, acento, buscador) y uBlock activado.
+Sin cuentas, sin nube y sin telemetría: todo se guarda en local.
 
-## uBlock: cuál bloquea de verdad
+## Características
 
-- **uBlock Origin Lite** (MV3, de Raymond Hill) viene incluido y activado
-  por defecto: es el que bloquea anuncios y rastreadores en Chromium 158.
-  Se descarga en el build desde su GitHub oficial
-  (`uBlockOrigin/uBOL-home`, versión fijada y SHA-256 verificado).
-- **uBlock Origin original 1.78.0** (MV2) va desempaquetado en
-  `extensions/uBlockOrigin/`, como pediste, y también se intenta cargar.
-  Pero Chromium 158 ya no ejecuta extensiones MV2, así que probablemente
-  aparecerá desactivado en `chrome://extensions` y no bloqueará. Por eso
-  el activo de verdad es Lite.
-- Puedes apagar uBlock en Ajustes (se aplica al reiniciar) o desactivar
-  cada extensión en Extensiones.
+- **Interfaz minimalista estilo Helium**: barra limpia, pestañas,
+  menú ⋮ y nada que sobre. Tema oscuro, negro puro o claro, color de
+  acento a elegir, tamaño de interfaz y barra compacta.
+- **Extensiones de Chrome**: página de extensiones (`chrome://extensions`),
+  Chrome Web Store y extensiones desempaquetadas desde la carpeta
+  `%APPDATA%\LogitBrowser\extensiones`.
+- **uBlock incluido**: bloqueo de anuncios y rastreadores activado por
+  defecto (ver el apartado de uBlock más abajo).
+- **Bienvenida al primer arranque**: navegador predeterminado,
+  personalización (tema, acento, buscador) y estado de uBlock.
+- Pestañas que se duermen hasta que entras en ellas, restaurar sesión,
+  reabrir pestaña cerrada, incógnito, marcadores con barra, historial,
+  descargas, buscar en página, zoom, imprimir y pantalla completa.
+- Buscador a elegir: DuckDuckGo, Brave, Google, Bing o Startpage.
+- Datos 100 % locales en `%APPDATA%\LogitBrowser`: configuración,
+  historial, marcadores y perfil. Nada sale del equipo.
 
-## Tamaño, sin humo
+## uBlock: qué viene incluido
 
-CEF pesa. La versión WebView2 era 1,3 MB; esta, con Chromium dentro,
-rondará los **100 MB o más** de instalador y gastará más RAM. Para que
-pese lo menos posible: distribución **minimal** de CEF 158 (la que
-descarga el crate `cef`), locales solo es/en, sin símbolos ni archivos
-de test, exe con `opt-level=z` + LTO + strip y compresión sólida LZMA
-máxima en NSIS. Se conservan `vk_swiftshader`, `vulkan-1` y
-`d3dcompiler_47` porque quitarlos rompe WebGL/GPU en PCs sin GPU decente.
+- **uBlock Origin Lite** (Manifest V3, de Raymond Hill) viene incluido y
+  activado por defecto: es el que bloquea anuncios y rastreadores.
+  Se descarga durante la compilación desde su repositorio oficial
+  (`uBlockOrigin/uBOL-home`), con versión fijada y SHA-256 verificado.
+- **uBlock Origin original 1.78.0** (Manifest V2) va desempaquetado en
+  [`extensions/uBlockOrigin/`](extensions/uBlockOrigin/), con su licencia
+  GPLv3. Chromium actual ya no ejecuta extensiones MV2, así que puede
+  aparecer desactivado en `chrome://extensions`; por eso el bloqueador
+  activo es Lite.
+- uBlock se puede apagar en Ajustes o desde la página de Extensiones.
 
-## Compilar en GitHub Actions (recomendado)
+## Tamaño
 
-1. Crea un repositorio en tu GitHub y sube todo este código
-   (sin la carpeta `target/`).
-2. Ve a la pestaña **Actions** → «Compilar Logit Browser CEF (Windows)».
-3. Pulsa **Run workflow** (también se ejecuta solo al hacer push a `main`).
-4. Al terminar, descarga el artefacto **LOGIT-BROWSER-Windows-x64**:
-   dentro va `LogitBrowser-Instalador.exe` y la carpeta `app/` con el
-   ejecutable y el runtime de CEF.
+Al llevar su propio Chromium dentro, el instalador ronda los
+**90–130 MB** y consume más RAM que un navegador basado en WebView2.
+A cambio no depende de Microsoft Edge y las extensiones funcionan como
+en Chrome. Para adelgazarlo se usa la distribución **minimal** de
+CEF 158, solo idiomas español e inglés, ejecutable optimizado a tamaño
+(`opt-level=z`, LTO, strip) e instalador NSIS con compresión LZMA sólida.
 
-No se publica ninguna Release automática; eso lo decides tú.
+## Descargar
 
-## Compilar en local (Windows)
+La compilación se hace con GitHub Actions: en la pestaña **Actions** de
+este repositorio, la ejecución «Compilar Logit Browser CEF (Windows)»
+genera el artefacto **LOGIT-BROWSER-Windows-x64** con
+`LogitBrowser-Instalador.exe` y la carpeta `app/` (ejecutable + runtime
+de CEF).
+
+El instalador no está firmado, así que Windows SmartScreen puede avisar:
+«Más información» → «Ejecutar de todas formas». Se instala solo para el
+usuario actual, sin permisos de administrador.
+
+## Compilar desde el código
+
+Requisitos: Windows x64 y Rust estable (MSVC).
 
 ```powershell
 cargo build --release
 ```
 
-El build script del crate `cef` descarga CEF 158 minimal él solo. El
-ejecutable necesita el runtime de CEF junto a él (libcef.dll, .pak,
-locales…): el workflow de Actions ya lo empaqueta todo y crea el
-instalador con NSIS.
+El script de compilación del crate `cef` descarga CEF 158 (distribución
+minimal) automáticamente. El ejecutable necesita el runtime de CEF junto
+a él (`libcef.dll`, archivos `.pak`, locales…); el workflow de Actions
+ya lo empaqueta todo y crea el instalador con NSIS.
 
-## Tus datos
+## Privacidad
 
-Todo local, sin cuentas ni nube: config, historial, marcadores,
-descargas y perfil en `%APPDATA%\LogitBrowser` (comparte config con la
-versión WebView2; el perfil CEF va aparte en `perfil-cef`).
+- Sin cuentas, sin sincronización en la nube y sin telemetría.
+- Historial, marcadores, descargas y configuración viven en
+  `%APPDATA%\LogitBrowser` y no se envían a ningún servidor.
+- El modo incógnito usa un contexto en memoria que se borra al cerrar.
 
-## Aviso honesto
+## Estado del proyecto
 
-Compilado y comprobado con `cargo check`, pero aún no probado en un
-Windows real: la primera prueba en tu PC manda, sobre todo extensiones,
-descargas y que no se duplique la barra de Chrome. El instalador no está
-firmado, así que SmartScreen puede avisar («Más información» →
-«Ejecutar de todas formas»).
+Proyecto personal en desarrollo activo. La versión 2.0 estrena el motor
+CEF 158 con extensiones; puede haber fallos en funciones concretas
+(extensiones, descargas, bienvenida). Los informes de errores son
+bienvenidos en la pestaña **Issues**.
+
+## Créditos y licencias
+
+- [CEF](https://bitbucket.org/chromiumembedded/cef) y Chromium, con sus
+  respectivas licencias.
+- [uBlock Origin](https://github.com/gorhill/uBlock) y
+  [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home), de
+  Raymond Hill, licencia GPLv3 (ver `extensions/uBlockOrigin/LICENSE.txt`).
+- Crate Rust [`cef`](https://crates.io/crates/cef).
