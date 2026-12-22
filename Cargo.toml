@@ -1,0 +1,22 @@
+[package]
+name = "logitbrowser-cef"
+version = "2.0.0"
+edition = "2021"
+description = "Logit Browser con CEF 158 (Chrome runtime, extensiones de Chrome)"
+license = "MIT"
+
+[[bin]]
+name = "LogitBrowser"
+path = "src/main.rs"
+
+[dependencies]
+# Sin la feature "sandbox": en Windows exigiría un bootstrap.exe aparte.
+# Se usa no_sandbox=1 (como cefsimple sin sandbox).
+cef = { version = "158", default-features = false, features = ["resources"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
