@@ -1510,6 +1510,11 @@ wrap_window_delegate! {
             window.set_bounds(Some(&Rect { x: 80, y: 60, width: 1280, height: 820 }));
             window.show();
             window.activate();
+            let b = window.bounds();
+            log_line(&format!(
+                "ventana visible={} bounds={}x{} en {},{}",
+                window.is_visible(), b.width, b.height, b.x, b.y
+            ));
             let layout_settings = BoxLayoutSettings {
                 horizontal: 0,
                 default_flex: 0,
@@ -1521,6 +1526,7 @@ wrap_window_delegate! {
                 let st = self.inner.lock().unwrap();
                 themed(TOOLBAR, &st.cfg)
             };
+            log_line("creando barra");
             let toolbar = make_view(
                 &self.inner,
                 &data_uri(&html),
@@ -1536,6 +1542,7 @@ wrap_window_delegate! {
             }
             self.inner.lock().unwrap().window = Some(window.clone());
 
+            log_line("barra creada, abriendo pestañas");
             // Primera vez: bienvenida. Si no, sesión restaurada o inicio.
             let (first_run, restaurar) = {
                 let st = self.inner.lock().unwrap();
@@ -1570,11 +1577,7 @@ wrap_window_delegate! {
             }
             window.show();
             window.activate();
-            let b = window.bounds();
-            log_line(&format!(
-                "ventana visible={} bounds={}x{} en {},{}",
-                window.is_visible(), b.width, b.height, b.x, b.y
-            ));
+            log_line("arranque completo");
         }
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             let mut st = self.inner.lock().unwrap();
