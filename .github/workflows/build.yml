@@ -1,0 +1,90 @@
+name: Compilar Logit Browser CEF (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cachear dependencias de Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Descargar CEF 158 (minimal, Windows x64)
+        shell: pwsh
+        run: |
+          $url = "https://cef-builds.spotifycdn.com/cef_binary_158.0.2%2Bg5b1e9e1%2Bchromium-158.0.8109.0_windows64_minimal.tar.bz2"
+          Write-Host "Descargando CEF desde $url"
+          curl.exe -L -o cef.tar.bz2 $url
+          if ($LASTEXITCODE -ne 0) { throw "Fallo al descargar CEF" }
+          tar -xjf cef.tar.bz2
+          $dir = Get-ChildItem -Directory -Filter "cef_binary_*" | Select-Object -First 1
+          if (-not $dir) { throw "No se encontró la carpeta de CEF tras descomprimir" }
+          Rename-Item $dir.FullName "cef"
+          "CEF_PATH=$PWD\cef" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "CEF_PATH=$PWD\cef"
+
+      - name: Compilar en modo release
+        shell: pwsh
+        run: cargo build --release
+
+      - name: Preparar la carpeta de distribución
+        shell: pwsh
+        run: |
+          $dist = "dist\LogitBrowser"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "target\release\logit-browser.exe" $dist
+          $cefRelease = "$env:CEF_PATH\Release"
+          $cefResources = "$env:CEF_PATH\Resources"
+          Copy-Item "$cefRelease\*" $dist -Recurse -Force
+          Copy-Item "$cefResources\*" $dist -Recurse -Force
+          Remove-Item "$dist\*.lib" -ErrorAction SilentlyContinue
+          Remove-Item "$dist\*.pdb" -ErrorAction SilentlyContinue
+          if (Test-Path "assets") { Copy-Item "assets" $dist -Recurse -Force }
+          @"
+          Logit Browser 2.0 (CEF 158 / Chromium 158)
+          ==========================================
+
+          Ejecuta logit-browser.exe para abrir el navegador.
+          Mantén todos los archivos de esta carpeta juntos: el ejecutable
+          necesita las DLL y los recursos de CEF que están a su lado.
+
+          Atajos: Ctrl+T pestaña nueva, Ctrl+W cerrar, Ctrl+L barra de
+          direcciones, Ctrl+F buscar, Ctrl+Shift+N incógnito, F12 DevTools.
+          "@ | Set-Content "$dist\LEEME.txt" -Encoding utf8
+          Get-ChildItem $dist | Format-Table Name, Length
+
+      - name: Comprimir en ZIP
+        shell: pwsh
+        run: Compress-Archive -Path "dist\LogitBrowser\*" -DestinationPath "LogitBrowser-Windows-x64.zip" -Force
+
+      - name: Subir el artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: LogitBrowser-Windows-x64
+          path: LogitBrowser-Windows-x64.zip
+          retention-days: 30
+
+      - name: Publicar Release (solo con etiqueta v*)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: LogitBrowser-Windows-x64.zip
+          generate_release_notes: true
