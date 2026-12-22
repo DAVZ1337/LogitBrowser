@@ -1776,7 +1776,7 @@ fn main() {
         background_color: 0xFF14161A,
         ..Default::default()
     };
-    log_line("arranque 2.0.1: inicializando CEF");
+    log_line("arranque 2.0.5: inicializando CEF");
     assert_eq!(
         initialize(
             Some(args.as_main_args()),
