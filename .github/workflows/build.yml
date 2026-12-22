@@ -50,19 +50,6 @@ jobs:
           Expand-Archive ubol.zip -DestinationPath dist/app/extensions/ublock-origin-lite -Force
           if (-not (Test-Path dist/app/extensions/ublock-origin-lite/manifest.json)) { throw "uBOL sin manifest.json" }
 
-      - name: Descargar uBlock Origin original oficial y verificar checksum
-        shell: pwsh
-        run: |
-          # El código de uBlock va en extensions/uBlockOrigin; el paquete
-          # oficial verificado aporta también sus imágenes y fuentes.
-          $url = "https://github.com/gorhill/uBlock/releases/download/$env:UBO_VERSION/uBlock0_$env:UBO_VERSION.chromium.zip"
-          Invoke-WebRequest $url -OutFile ubo.zip
-          $hash = (Get-FileHash ubo.zip -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne $env:UBO_SHA256) { throw "SHA-256 de uBlock Origin no coincide: $hash" }
-          New-Item -ItemType Directory -Force dist/app/extensions/uBlockOrigin | Out-Null
-          Expand-Archive ubo.zip -DestinationPath dist/app/extensions/uBlockOrigin -Force
-          if (-not (Test-Path dist/app/extensions/uBlockOrigin/manifest.json)) { throw "uBlock sin manifest.json" }
-
       - name: Empaquetar app + runtime CEF recortado
         shell: pwsh
         run: |
