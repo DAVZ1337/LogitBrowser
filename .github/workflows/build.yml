@@ -89,7 +89,7 @@ jobs:
           }
           Copy-Item extensions/README.md dist/app/extensions/
           @"
-          Logit Browser 2.0.5 (CEF 158, Chrome runtime)
+          Logit Browser 2.0.6 (CEF 158, Chrome runtime)
           Commit: $env:GITHUB_SHA
           Fecha: $(Get-Date -Format o)
           Rust: $(rustc --version)
@@ -112,8 +112,9 @@ jobs:
       - name: Verificar instalador y arranque (instalación silenciosa)
         shell: pwsh
         run: |
+          $fallos = @()
           $p = Start-Process dist/LogitBrowser-Instalador.exe -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "El instalador silencioso salió con código $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { $fallos += "El instalador silencioso salió con código $($p.ExitCode)" }
           $inst = Join-Path $env:LOCALAPPDATA 'LogitBrowser'
           $desktop = [Environment]::GetFolderPath('Desktop')
           $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
@@ -125,32 +126,75 @@ jobs:
             (Join-Path $programs 'Logit Browser\Logit Browser.lnk')
           )
           foreach ($c in $checks) {
-            if (-not (Test-Path $c)) { throw "Falta tras instalar: $c" }
-            Write-Host "OK $c"
+            if (-not (Test-Path $c)) { $fallos += "Falta tras instalar: $c" } else { Write-Host "OK $c" }
           }
           $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LogitBrowser' -ErrorAction SilentlyContinue
-          if (-not $reg) { throw "Falta la clave de desinstalación en HKCU" }
-          Write-Host "OK registro de desinstalación: $($reg.DisplayName) $($reg.DisplayVersion)"
-          # Arrancar la app unos segundos: el proceso debe vivir, crear su
-          # carpeta de datos y dejar en el log que la ventana es visible.
+          if (-not $reg) { $fallos += "Falta la clave de desinstalación en HKCU" }
+          else { Write-Host "OK registro de desinstalación: $($reg.DisplayName) $($reg.DisplayVersion)" }
           $app = Start-Process (Join-Path $inst 'LogitBrowser.exe') -PassThru
           $log = Join-Path $env:APPDATA 'LogitBrowser\logitbrowser.log'
-          # Primera vez con CEF + Defender puede tardar: esperar hasta 40 s
-          # a que el log diga que la ventana es visible.
-          for ($i = 0; $i -lt 40; $i++) {
+          for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
-            if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'ventana visible=1' -Quiet)) { break }
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'arranque completo' -Quiet)) { break }
           }
+          Start-Sleep -Seconds 5
           $alive = Get-Process -Id $app.Id -ErrorAction SilentlyContinue
-          if (Test-Path $log) { Get-Content $log }
-          Get-Process LogitBrowser -ErrorAction SilentlyContinue | Stop-Process -Force
-          if (-not $alive) { throw "LogitBrowser.exe murió al arrancar" }
-          if (-not (Test-Path $log)) { throw "La app no creó su log de arranque" }
-          if (-not (Select-String -Path $log -Pattern 'ventana visible=1' -Quiet)) {
-            throw "La ventana no consta visible en el log de arranque"
+          if (-not $alive) { $fallos += "LogitBrowser.exe murió al arrancar" }
+          if (-not (Test-Path $log)) { $fallos += "La app no creó su log de arranque" }
+          else {
+            Get-Content $log
+            if (-not (Select-String -Path $log -Pattern 'ventana visible=1' -Quiet)) { $fallos += "La ventana no consta visible en el log" }
+            if (-not (Select-String -Path $log -Pattern 'arranque completo' -Quiet)) { $fallos += "El log no llega a 'arranque completo' (cuelgue en el arranque)" }
           }
-          Write-Host "OK arranque: proceso vivo y ventana visible"
+          if ($alive) {
+            $alive.Refresh()
+            Write-Host "Responding=$($alive.Responding) Title='$($alive.MainWindowTitle)'"
+            if (-not $alive.Responding) { $fallos += "El proceso no responde (Responding=false)" }
+            if ($alive.MainWindowTitle -notmatch 'Logit Browser') { $fallos += "Título de ventana inesperado: '$($alive.MainWindowTitle)'" }
+            if ($alive.MainWindowTitle -match 'No responde') { $fallos += "La ventana dice 'No responde'" }
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public class WinRect { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            public struct RECT { public int Left, Top, Right, Bottom; } }
+          "@
+              $r = New-Object WinRect+RECT
+              [void][WinRect]::GetWindowRect($alive.MainWindowHandle, [ref]$r)
+              $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+              Write-Host "Ventana ${w}x${h} en $($r.Left),$($r.Top)"
+              if ($w -lt 400 -or $h -lt 300) { $fallos += "Ventana demasiado pequeña: ${w}x${h}" }
+              $bmp = New-Object System.Drawing.Bitmap $w, $h
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
+              New-Item -ItemType Directory -Force dist/diag | Out-Null
+              $bmp.Save((Join-Path $PWD 'dist/diag/captura-arranque.png'))
+              $colores = @{}; $blancos = 0; $total = 0
+              for ($y = 40; $y -lt $h; $y += 8) { for ($x = 8; $x -lt $w; $x += 8) {
+                $c = $bmp.GetPixel($x, $y); $total++
+                $colores["$($c.R),$($c.G),$($c.B)"] = 1
+                if ($c.R -gt 245 -and $c.G -gt 245 -and $c.B -gt 245) { $blancos++ }
+              } }
+              $pctBlanco = [math]::Round(100 * $blancos / $total, 1)
+              Write-Host "Píxeles: $($colores.Count) colores distintos, $pctBlanco% blanco"
+              if ($colores.Count -lt 20) { $fallos += "Captura casi de un color plano ($($colores.Count) colores): contenido sin pintar" }
+              if ($pctBlanco -gt 90) { $fallos += "Captura $pctBlanco% blanca: ventana en blanco" }
+              $g.Dispose(); $bmp.Dispose()
+            } catch { $fallos += "No se pudo capturar/comprobar la ventana: $_" }
+          }
+          New-Item -ItemType Directory -Force dist/diag | Out-Null
+          if (Test-Path $log) { Copy-Item $log dist/diag/logitbrowser.log -Force }
+          Get-Process LogitBrowser -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($fallos.Count -gt 0) { throw ("Verificación fallida:`n - " + ($fallos -join "`n - ")) }
+          Write-Host "OK arranque completo, responde, título correcto y contenido pintado"
 
+      - name: Subir diagnóstico (captura y log, siempre)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-arranque
+          path: dist/diag/**
+          if-no-files-found: ignore
       - name: Subir artefacto
         uses: actions/upload-artifact@v4
         with:
