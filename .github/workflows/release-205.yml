@@ -1,0 +1,32 @@
+name: Publicar release v2.0.5
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LOGIT-BROWSER-Windows-x64
+          run-id: 51061661654
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artefacto
+      - name: Crear release v2.0.5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          INST=$(find artefacto -name 'LogitBrowser-Instalador.exe' | head -1)
+          test -n "$INST"
+          gh release create v2.0.5 "$INST" --repo DAVZ1337/LogitBrowser --title "Logit Browser 2.0.5 — instalador nuevo y ventana visible" --notes "## Novedades
+
+          - Instalador nuevo en español, con accesos directos en el escritorio y el menú Inicio e icono propio.
+          - La ventana se muestra y se activa al arrancar (arregla la 2.0.0, que podía abrirse invisible).
+          - Verificación automática en CI: instalación silenciosa, iconos y arranque con ventana visible comprobados antes de publicar.
+          - Navegador en Rust con CEF 158: minimalista, oscuro, personalizable, con extensiones y uBlock Origin Lite activado.
+
+          ## Instalación
+
+          Descarga **LogitBrowser-Instalador.exe** en Assets, ejecútalo y sigue el asistente. No necesita permisos de administrador.
+
+          Si Windows SmartScreen avisa, pulsa «Más información» y después «Ejecutar de todas formas»: es porque el instalador no lleva firma digital, no porque tenga virus."
