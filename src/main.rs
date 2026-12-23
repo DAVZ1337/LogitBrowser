@@ -424,7 +424,9 @@ impl State {
         self.history.truncate(500);
         save_pairs("historial.txt", &self.history);
     }
-    fn push_state(&self) {
+    /// Construye el estado para la barra SIN llamar a CEF: seguro con el
+    /// lock tomado. Devuelve (js, browser de la barra, ventana, título).
+    fn state_payload(&self) -> Option<(String, Option<Browser>, Option<Window>, String)> {
         let tabs: Vec<String> = self
             .tabs
             .iter()
@@ -438,7 +440,7 @@ impl State {
                 )
             })
             .collect();
-        let Some(cur) = self.tabs.get(self.active) else { return };
+        let cur = self.tabs.get(self.active)?;
         let shown = if cur.url.starts_with("logit:") || cur.url.starts_with("data:") {
             String::new()
         } else {
@@ -463,23 +465,32 @@ impl State {
             tabs.join(","), self.active, json_escape(&shown), cur.loading, bookmarked,
             self.downloading > 0, zoom_pct, self.cfg.bmbar, bms.join(",")
         );
-        if let Some(b) = &self.toolbar_browser {
-            if let Some(frame) = b.main_frame() {
-                frame.execute_java_script(
-                    Some(&CefString::from(js.as_str())),
-                    Some(&CefString::from("logit://toolbar")),
-                    0,
-                );
-            }
+        let title = if cur.title.is_empty() {
+            "Logit Browser".to_string()
+        } else {
+            format!("{} — Logit Browser", cur.title)
+        };
+        Some((js, self.toolbar_browser.clone(), self.window.clone(), title))
+    }
+}
+/// Empuja el estado a la barra y el título a la ventana. NUNCA retener el
+/// lock al llamar a CEF: esas llamadas pueden disparar callbacks síncronos
+/// (preferred_size, on_title_change...) que intentan tomar el mismo Mutex
+/// en el mismo hilo y cuelgan la UI (ventana blanca «No responde», v2.0.5).
+fn push_state(shared: &Shared) {
+    let payload = { shared.lock().unwrap().state_payload() };
+    let Some((js, toolbar, window, title)) = payload else { return };
+    if let Some(b) = toolbar {
+        if let Some(frame) = b.main_frame() {
+            frame.execute_java_script(
+                Some(&CefString::from(js.as_str())),
+                Some(&CefString::from("logit://toolbar")),
+                0,
+            );
         }
-        if let Some(w) = &self.window {
-            let title = if cur.title.is_empty() {
-                "Logit Browser".to_string()
-            } else {
-                format!("{} — Logit Browser", cur.title)
-            };
-            w.set_title(Some(&CefString::from(title.as_str())));
-        }
+    }
+    if let Some(w) = window {
+        w.set_title(Some(&CefString::from(title.as_str())));
     }
 }
 fn item_html(t: &str, u: &str, when: &str) -> String {
@@ -552,19 +563,24 @@ fn ensure_tab_view(shared: &Shared, idx: usize) {
     }
     // Pestañas de contenido en estilo Chrome: extensiones de verdad.
     let view = make_view(shared, &url, RuntimeStyle::CHROME, incognito, false);
-    let mut st = shared.lock().unwrap();
     if let Some(view) = view {
         if let Some(tb) = view.chrome_toolbar() {
             tb.set_visible(0); // ya tenemos barra propia
         }
-        st.tabs[idx].view = Some(view);
+        shared.lock().unwrap().tabs[idx].view = Some(view);
     }
 }
 
 fn show_active(shared: &Shared) {
-    ensure_tab_view(shared, shared.lock().unwrap().active);
-    let mut st = shared.lock().unwrap();
-    let Some(window) = st.window.clone() else { return };
+    let active = shared.lock().unwrap().active;
+    ensure_tab_view(shared, active);
+    // Clonar handles y SOLTAR el lock antes de tocar CEF: add_child_view y
+    // layout disparan preferred_size (que toma el lock) en el mismo hilo.
+    let (window, view) = {
+        let st = shared.lock().unwrap();
+        let Some(window) = st.window.clone() else { return };
+        (window, st.tabs.get(st.active).and_then(|t| t.view.clone()))
+    };
     // Quita la vista de contenido anterior (la barra es el hijo 0).
     while window.child_view_count() > 1 {
         if let Some(child) = window.child_view_at(1) {
@@ -574,17 +590,15 @@ fn show_active(shared: &Shared) {
             break;
         }
     }
-    let active = st.active;
-    if let Some(view) = st.tabs[active].view.clone() {
+    if let Some(view) = view {
         let mut v = View::from(&view);
         window.add_child_view(Some(&mut v));
         set_flex(&window, &view, 1);
         view.request_focus();
     }
     window.layout();
-    st.push_state();
+    push_state(shared);
 }
-
 fn add_tab(shared: &Shared, url: String, activate: bool, incognito: bool) {
     {
         let mut st = shared.lock().unwrap();
@@ -616,7 +630,7 @@ fn add_tab(shared: &Shared, url: String, activate: bool, incognito: bool) {
     if activate {
         show_active(shared);
     } else {
-        shared.lock().unwrap().push_state();
+        push_state(shared);
     }
 }
 
@@ -681,7 +695,7 @@ fn navigate(shared: &Shared, idx: usize, url: &str) {
             frame.load_url(Some(&CefString::from(real.as_str())));
         }
     }
-    shared.lock().unwrap().push_state();
+    push_state(shared);
 }
 
 fn active_browser(shared: &Shared) -> Option<Browser> {
@@ -699,11 +713,11 @@ fn reload_toolbar(shared: &Shared) {
             frame.load_url(Some(&CefString::from(data_uri(&html).as_str())));
         }
     }
-    let st = shared.lock().unwrap();
-    if let Some(w) = &st.window {
+    let window = shared.lock().unwrap().window.clone();
+    if let Some(w) = window {
         w.layout();
     }
-    st.push_state();
+    push_state(shared);
 }
 
 fn downloads_dir() -> PathBuf {
@@ -803,7 +817,8 @@ fn command(shared: &Shared, msg: &str) {
                 }
                 save_pairs("marcadores.txt", &st.bookmarks);
             }
-            st.push_state();
+            drop(st);
+            push_state(shared);
         }
         "settings" | "history" | "downloads" | "bookmarks" => {
             let url = format!("logit:{msg}");
@@ -863,8 +878,8 @@ fn command(shared: &Shared, msg: &str) {
             }
         }
         "fullscreen" | "key:f11" => {
-            let st = shared.lock().unwrap();
-            if let Some(w) = &st.window {
+            let window = shared.lock().unwrap().window.clone();
+            if let Some(w) = window {
                 let fs = w.is_fullscreen();
                 w.set_fullscreen(if fs == 0 { 1 } else { 0 });
             }
@@ -901,7 +916,8 @@ fn command(shared: &Shared, msg: &str) {
                             st.tabs.insert(to, tab);
                             st.active = to;
                             st.save_session();
-                            st.push_state();
+                            drop(st);
+                            push_state(shared);
                         }
                     }
                 }
@@ -932,9 +948,12 @@ fn command(shared: &Shared, msg: &str) {
                 }
             } else if let Some(rest) = msg.strip_prefix("overlay:") {
                 if let Ok(px) = rest.parse::<i32>() {
-                    let mut st = shared.lock().unwrap();
-                    st.overlay = px;
-                    if let Some(w) = &st.window {
+                    let window = {
+                        let mut st = shared.lock().unwrap();
+                        st.overlay = px;
+                        st.window.clone()
+                    };
+                    if let Some(w) = window {
                         w.layout();
                     }
                 }
@@ -965,7 +984,7 @@ fn command(shared: &Shared, msg: &str) {
                 if let Some(host) = active_browser(shared).and_then(|b| b.host()) {
                     host.set_zoom_level(level);
                 }
-                shared.lock().unwrap().push_state();
+                push_state(shared);
             } else if let Some(rest) = msg.strip_prefix("welcome-done:") {
                 {
                     let mut st = shared.lock().unwrap();
@@ -1099,7 +1118,8 @@ wrap_display_handler! {
                     }
                 }
             }
-            st.push_state();
+            drop(st);
+            push_state(&self.inner);
         }
         fn on_address_change(
             &self,
@@ -1125,7 +1145,8 @@ wrap_display_handler! {
                     st.save_session();
                 }
             }
-            st.push_state();
+            drop(st);
+            push_state(&self.inner);
         }
         fn on_favicon_urlchange(
             &self,
@@ -1143,7 +1164,8 @@ wrap_display_handler! {
                     st.tabs[i].favicon = fav;
                 }
             }
-            st.push_state();
+            drop(st);
+            push_state(&self.inner);
         }
     }
 }
@@ -1164,15 +1186,18 @@ wrap_load_handler! {
             let Some(browser) = browser else { return };
             let mut st = self.inner.lock().unwrap();
             if self.is_toolbar {
-                if is_loading == 0 {
-                    st.push_state();
+                let done = is_loading == 0;
+                drop(st);
+                if done {
+                    push_state(&self.inner);
                 }
                 return;
             }
             if let Some(i) = tab_index_of(&st, browser) {
                 st.tabs[i].loading = is_loading != 0;
             }
-            st.push_state();
+            drop(st);
+            push_state(&self.inner);
         }
     }
 }
@@ -1229,7 +1254,8 @@ wrap_life_span_handler! {
                     st.tabs[i].browser = Some(browser);
                 }
             }
-            st.push_state();
+            drop(st);
+            push_state(&self.inner);
         }
         fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
             0
@@ -1331,11 +1357,8 @@ wrap_download_handler! {
             let dir = downloads_dir();
             let _ = std::fs::create_dir_all(&dir);
             let path = dir.join(&name);
-            {
-                let mut st = self.inner.lock().unwrap();
-                st.downloading += 1;
-                st.push_state();
-            }
+            self.inner.lock().unwrap().downloading += 1;
+            push_state(&self.inner);
             if let Some(cb) = callback {
                 // Sin diálogo: directo a Descargas, como un navegador normal.
                 cb.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
@@ -1360,7 +1383,8 @@ wrap_download_handler! {
                     st.downloads.truncate(100);
                     save_pairs("descargas.txt", &st.downloads);
                 }
-                st.push_state();
+                drop(st);
+                push_state(&self.inner);
             }
         }
     }
@@ -1471,8 +1495,8 @@ wrap_window_delegate! {
     impl PanelDelegate {}
     impl WindowDelegate {
         fn on_window_created(&self, window: Option<&mut Window>) {
-            let binding = self.view.lock().unwrap();
-            let (Some(window), Some(view)) = (window, binding.as_ref()) else {
+            let view = self.view.lock().unwrap().clone();
+            let (Some(window), Some(view)) = (window, view.as_ref()) else {
                 return;
             };
             let _ = window.set_to_fill_layout();
@@ -1759,7 +1783,7 @@ fn main() {
     };
     let is_browser_process = cmd_line.has_switch(Some(&CefString::from("type"))) != 1;
     if is_browser_process {
-        log_line("arranque 2.0.5: proceso principal");
+        log_line("arranque 2.0.6: proceso principal");
     }
     let shared: Shared = Arc::new(Mutex::new(State::new()));
     let mut app = LogitApp::new(shared.clone());
@@ -1782,7 +1806,7 @@ fn main() {
         background_color: 0xFF14161A,
         ..Default::default()
     };
-    log_line("arranque 2.0.5: inicializando CEF");
+    log_line("arranque 2.0.6: inicializando CEF");
     assert_eq!(
         initialize(
             Some(args.as_main_args()),

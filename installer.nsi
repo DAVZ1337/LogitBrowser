@@ -8,7 +8,7 @@ SetCompressorDictSize 64
 !include "MUI2.nsh"
 
 !define APPNAME "Logit Browser"
-!define VERSION "2.0.5"
+!define VERSION "2.0.6"
 !define PUBLISHER "DAVZ1337"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LogitBrowser"
 
@@ -18,7 +18,7 @@ InstallDir "$LOCALAPPDATA\LogitBrowser"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 BrandingText "${APPNAME} ${VERSION}"
-VIProductVersion "2.0.5.0"
+VIProductVersion "2.0.6.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
