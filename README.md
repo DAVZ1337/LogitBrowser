@@ -95,3 +95,7 @@ bienvenidos en la pestaña **Issues**.
   [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home), de
   Raymond Hill, licencia GPLv3 (ver `extensions/uBlockOrigin/LICENSE.txt`).
 - Crate Rust [`cef`](https://crates.io/crates/cef).
+- Diseño de la interfaz inspirado en navegadores minimalistas como
+  [Helium](https://github.com/imputnet/helium) (GPL-3.0); no se copia
+  código ni recursos de Helium: la interfaz, el acento y los iconos
+  son propios de Logit Browser.

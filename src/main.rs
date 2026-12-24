@@ -40,7 +40,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             tema: "oscuro".into(),
-            acento: "#8ab4f8".into(),
+            acento: "#35d0ba".into(),
             buscador: "duckduckgo".into(),
             inicio: String::new(),
             compacto: false,
@@ -59,7 +59,7 @@ impl Config {
         match self.tema.as_str() {
             "negro" => ("#000000", "#0d0d10", "#f2f2f2", "#8b8b93"),
             "claro" => ("#eef0f3", "#ffffff", "#1c1e21", "#6b7078"),
-            _ => ("#14161a", "#1e2128", "#e8eaed", "#9aa0a8"),
+            _ => ("#101318", "#1b1f27", "#eef1f4", "#98a2ad"),
         }
     }
     fn search_url(&self, q: &str) -> String {
@@ -591,6 +591,30 @@ fn ensure_tab_view(shared: &Shared, idx: usize) {
 
 fn show_active(shared: &Shared) {
     let active = shared.lock().unwrap().active;
+    if shared.lock().unwrap().shown != Some(active) {
+        // Una ventana Chrome admite COMO MÁXIMO una BrowserView Chrome
+        // (docs cef_runtime_style_t): antes de crear la de la pestaña
+        // activa hay que retirar y soltar la anterior, o CEF nunca crea
+        // su browser. Las demás pestañas quedan dormidas sin vista.
+        if let Some(window) = shared.lock().unwrap().window.clone() {
+            while window.child_view_count() > 1 {
+                if let Some(child) = window.child_view_at(1) {
+                    let mut child = child;
+                    window.remove_child_view(Some(&mut child));
+                } else {
+                    break;
+                }
+            }
+        }
+        let mut st = shared.lock().unwrap();
+        for (i, t) in st.tabs.iter_mut().enumerate() {
+            if i != active {
+                t.view = None;
+                t.browser = None;
+            }
+        }
+        st.shown = None;
+    }
     ensure_tab_view(shared, active);
     if shared.lock().unwrap().shown == Some(active) {
         // Ya está en la ventana: quitarla y re-añadirla puede cancelar la
@@ -1875,10 +1899,12 @@ wrap_window_delegate! {
             1
         }
         fn window_runtime_style(&self) -> RuntimeStyle {
-            // Ventana Alloy con barra propia; el contenido sigue Chrome
-            // para extensiones. La ventana Chrome con layout propio y
-            // barra Alloy no creaba el browser de contenido (2.0.7).
-            RuntimeStyle::ALLOY
+            // Ventana CHROME: una ventana Alloy solo puede alojar
+            // BrowserViews Alloy, así que el contenido Chrome nunca
+            // creaba su browser (ej. 22). La ventana Chrome admite la
+            // barra Alloy + UNA vista Chrome de contenido (show_active
+            // suelta la anterior antes de crear otra).
+            RuntimeStyle::CHROME
         }
     }
 }
