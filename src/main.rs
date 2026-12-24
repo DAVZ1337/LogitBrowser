@@ -239,6 +239,7 @@ fn favicon_for(url: &str) -> String {
 
 // ---------------------------------------------------------------- estado
 struct Tab {
+    id: u64,
     view: Option<BrowserView>,
     browser: Option<Browser>,
     url: String, // logit:start | logit:settings | logit:history | ... | https://…
@@ -263,6 +264,7 @@ struct State {
     overlay: i32,
     downloading: i32,
     browsers_open: i32,
+    next_tab_id: u64,
     closing: bool,
     selftest: bool,
     shown: Option<usize>, // pestaña cuya vista ya está en la ventana
@@ -285,6 +287,7 @@ impl State {
             overlay: 0,
             downloading: 0,
             browsers_open: 0,
+            next_tab_id: 1,
             closing: false,
             selftest: std::env::args().any(|a| a == "--logit-selftest"),
             shown: None,
@@ -518,8 +521,9 @@ fn make_view(
     style: RuntimeStyle,
     incognito: bool,
     is_toolbar: bool,
+    tab_id: u64,
 ) -> Option<BrowserView> {
-    let mut client = LogitClient::new(shared.clone(), is_toolbar);
+    let mut client = LogitClient::new(shared.clone(), is_toolbar, tab_id);
     let mut delegate = LogitBrowserViewDelegate::new(shared.clone(), style, is_toolbar);
     let settings = BrowserSettings {
         background_color: 0xFF14161A,
@@ -567,16 +571,16 @@ fn set_flex(window: &Window, view: &BrowserView, flex: i32) {
 }
 
 fn ensure_tab_view(shared: &Shared, idx: usize) {
-    let (url, incognito, has_view) = {
+    let (url, incognito, has_view, tab_id) = {
         let st = shared.lock().unwrap();
         let t = &st.tabs[idx];
-        (st.real_url(&t.url), t.incognito, t.view.is_some())
+        (st.real_url(&t.url), t.incognito, t.view.is_some(), t.id)
     };
     if has_view {
         return;
     }
     // Pestañas de contenido en estilo Chrome: extensiones de verdad.
-    let view = make_view(shared, &url, RuntimeStyle::CHROME, incognito, false);
+    let view = make_view(shared, &url, RuntimeStyle::CHROME, incognito, false, tab_id);
     // NO tocar chrome_toolbar aquí: antes de añadir la vista a la ventana
     // el browser Chrome aún no existe y tocarla puede impedir su creación.
     // Se oculta en ensure_browser() cuando el browser ya existe.
@@ -645,7 +649,8 @@ fn ensure_browser(shared: &Shared, idx: usize, attempt: i32) {
             None => return,
         }
     };
-    let browser = view.as_ref().and_then(|v| v.browser());
+    let stored = shared.lock().unwrap().tabs.get(idx).and_then(|t| t.browser.clone());
+    let browser = stored.or_else(|| view.as_ref().and_then(|v| v.browser()));
     match browser {
         Some(b) => {
             if let Some(v) = &view {
@@ -703,7 +708,10 @@ fn add_tab(shared: &Shared, url: String, activate: bool, incognito: bool) {
             u if u.starts_with("logit:") => "Nueva pestaña".into(),
             u => u.to_string(),
         };
+        let id = st.next_tab_id;
+        st.next_tab_id += 1;
         st.tabs.push(Tab {
+            id,
             view: None,
             browser: None,
             favicon: favicon_for(&url),
@@ -786,10 +794,9 @@ fn navigate(shared: &Shared, idx: usize, url: &str) {
         let st = shared.lock().unwrap();
         (
             st.tabs[idx]
-                .view
-                .as_ref()
-                .and_then(|v| v.browser())
-                .or_else(|| st.tabs[idx].browser.clone()),
+                .browser
+                .clone()
+                .or_else(|| st.tabs[idx].view.as_ref().and_then(|v| v.browser())),
             st.selftest,
         )
     };
@@ -819,10 +826,9 @@ fn navigate(shared: &Shared, idx: usize, url: &str) {
 fn active_browser(shared: &Shared) -> Option<Browser> {
     let st = shared.lock().unwrap();
     st.tabs.get(st.active).and_then(|t| {
-        t.view
-            .as_ref()
-            .and_then(|v| v.browser())
-            .or_else(|| t.browser.clone())
+        t.browser
+            .clone()
+            .or_else(|| t.view.as_ref().and_then(|v| v.browser()))
     })
 }
 
@@ -1188,6 +1194,15 @@ type OsEvent = sys::MSG;
 type OsEvent = sys::XEvent;
 
 fn tab_index_of(st: &State, browser: &Browser) -> Option<usize> {
+    tab_index_of_id(st, browser, 0)
+}
+
+fn tab_index_of_id(st: &State, browser: &Browser, tab_id: u64) -> Option<usize> {
+    if tab_id != 0 {
+        if let Some(i) = st.tabs.iter().position(|t| t.id == tab_id) {
+            return Some(i);
+        }
+    }
     let id = browser.identifier();
     // Asociación exacta por la vista: browsers internos de Chrome runtime
     // o de extensiones no deben robar la pestaña activa.
@@ -1205,19 +1220,20 @@ wrap_client! {
     struct LogitClient {
         inner: Shared,
         is_toolbar: bool,
+        tab_id: u64,
     }
     impl Client {
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(LogitDisplayHandler::new(self.inner.clone(), self.is_toolbar))
+            Some(LogitDisplayHandler::new(self.inner.clone(), self.is_toolbar, self.tab_id))
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(LogitLifeSpanHandler::new(self.inner.clone(), self.is_toolbar))
+            Some(LogitLifeSpanHandler::new(self.inner.clone(), self.is_toolbar, self.tab_id))
         }
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(LogitLoadHandler::new(self.inner.clone(), self.is_toolbar))
+            Some(LogitLoadHandler::new(self.inner.clone(), self.is_toolbar, self.tab_id))
         }
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(LogitRequestHandler::new(self.inner.clone(), self.is_toolbar))
+            Some(LogitRequestHandler::new(self.inner.clone(), self.is_toolbar, self.tab_id))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(LogitDownloadHandler::new(self.inner.clone()))
@@ -1232,6 +1248,7 @@ wrap_display_handler! {
     struct LogitDisplayHandler {
         inner: Shared,
         is_toolbar: bool,
+        tab_id: u64,
     }
     impl DisplayHandler {
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -1241,7 +1258,7 @@ wrap_display_handler! {
             let (Some(browser), Some(title)) = (browser, title) else { return };
             let title = title.to_string();
             let mut st = self.inner.lock().unwrap();
-            if let Some(i) = tab_index_of(&st, browser) {
+            if let Some(i) = tab_index_of_id(&st, browser, self.tab_id) {
                 if !st.tabs[i].url.starts_with("logit:") && !title.trim().is_empty() {
                     st.tabs[i].title = title;
                     let (t, u, inc) = (
@@ -1274,7 +1291,7 @@ wrap_display_handler! {
             }
             let url = url.to_string();
             let mut st = self.inner.lock().unwrap();
-            if let Some(i) = tab_index_of(&st, browser) {
+            if let Some(i) = tab_index_of_id(&st, browser, self.tab_id) {
                 if url.starts_with("http") || url.starts_with("chrome://") {
                     st.tabs[i].url = url.clone();
                     st.tabs[i].favicon = favicon_for(&url);
@@ -1294,7 +1311,7 @@ wrap_display_handler! {
             }
             let Some(browser) = browser else { return };
             let mut st = self.inner.lock().unwrap();
-            if let Some(i) = tab_index_of(&st, browser) {
+            if let Some(i) = tab_index_of_id(&st, browser, self.tab_id) {
                 let fav = favicon_for(&st.tabs[i].url.clone());
                 if !fav.is_empty() {
                     st.tabs[i].favicon = fav;
@@ -1310,6 +1327,7 @@ wrap_load_handler! {
     struct LogitLoadHandler {
         inner: Shared,
         is_toolbar: bool,
+        tab_id: u64,
     }
     impl LoadHandler {
         fn on_loading_state_change(
@@ -1329,7 +1347,7 @@ wrap_load_handler! {
                 }
                 return;
             }
-            if let Some(i) = tab_index_of(&st, browser) {
+            if let Some(i) = tab_index_of_id(&st, browser, self.tab_id) {
                 st.tabs[i].loading = is_loading != 0;
             }
             drop(st);
@@ -1382,6 +1400,7 @@ wrap_life_span_handler! {
     struct LogitLifeSpanHandler {
         inner: Shared,
         is_toolbar: bool,
+        tab_id: u64,
     }
     impl LifeSpanHandler {
         fn on_before_popup(
@@ -1428,7 +1447,12 @@ wrap_life_span_handler! {
                 // heurística anterior (pestaña activa sin browser) dejaba
                 // que un browser interno/de extensión robara la pestaña y
                 // load_url fuera a parar a un browser que no es el visible.
-                let idx = tab_index_of(&st, &browser);
+                let idx = tab_index_of_id(&st, &browser, self.tab_id);
+                log_line(&format!(
+                    "asociado tab_id={} browser_id={} pestana={idx:?}",
+                    self.tab_id,
+                    browser.identifier()
+                ));
                 let mut pending = None;
                 if let Some(i) = idx {
                     st.tabs[i].browser = Some(browser.clone());
@@ -1472,6 +1496,7 @@ wrap_request_handler! {
     struct LogitRequestHandler {
         inner: Shared,
         is_toolbar: bool,
+        tab_id: u64,
     }
     impl RequestHandler {
         fn on_before_browse(
@@ -1509,7 +1534,7 @@ wrap_request_handler! {
                 true
             } else {
                 let st = self.inner.lock().unwrap();
-                tab_index_of(&st, browser)
+                tab_index_of_id(&st, browser, self.tab_id)
                     .map(|i| st.tabs[i].url.starts_with("logit:"))
                     .unwrap_or(false)
             };
@@ -1766,6 +1791,7 @@ wrap_window_delegate! {
                 RuntimeStyle::ALLOY,
                 false,
                 true,
+                0,
             );
             if let Some(toolbar) = toolbar {
                 let mut v = View::from(&toolbar);
@@ -1849,7 +1875,10 @@ wrap_window_delegate! {
             1
         }
         fn window_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::CHROME
+            // Ventana Alloy con barra propia; el contenido sigue Chrome
+            // para extensiones. La ventana Chrome con layout propio y
+            // barra Alloy no creaba el browser de contenido (2.0.7).
+            RuntimeStyle::ALLOY
         }
     }
 }
