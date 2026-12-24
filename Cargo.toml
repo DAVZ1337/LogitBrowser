@@ -1,6 +1,6 @@
 [package]
 name = "logitbrowser-cef"
-version = "2.0.6"
+version = "2.0.7"
 edition = "2021"
 description = "Logit Browser con CEF 158 (Chrome runtime, extensiones de Chrome)"
 license = "MIT"

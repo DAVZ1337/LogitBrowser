@@ -59,7 +59,7 @@ button.ghost{background:transparent;color:#ff8a80;border:1px solid rgba(255,138,
 </div>
 <button id="save">Guardar</button><span id="ok"></span>
 <script>
-const send=m=>{location.href='logit-cmd:'+encodeURIComponent(m);};
+const send=m=>{location.href='https://logit.invalid/cmd?m='+encodeURIComponent(m);};
 const V=__VALUES__;
 for(const k of['tema','buscador','inicio','acento','interfaz'])document.getElementById(k).value=V[k];
 for(const k of['compacto','restaurar','btn_inicio','btn_estrella','bmbar','ublock'])document.getElementById(k).checked=V[k]==='1';

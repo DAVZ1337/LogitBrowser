@@ -25,7 +25,7 @@ button.plain{color:__TEXT__;border-color:rgba(127,127,127,.35)}
 <div id="list">__ITEMS__</div>
 <div class="actions">__ACTIONS__</div>
 <script>
-const send=m=>{location.href='logit-cmd:'+encodeURIComponent(m);};
+const send=m=>{location.href='https://logit.invalid/cmd?m='+encodeURIComponent(m);};
 document.querySelectorAll('.item').forEach(el=>el.onclick=()=>send('go:'+el.dataset.url));
 const q=document.getElementById('q');
 q.addEventListener('input',()=>{

@@ -263,6 +263,7 @@ struct State {
     downloading: i32,
     browsers_open: i32,
     closing: bool,
+    selftest: bool,
 }
 type Shared = Arc<Mutex<State>>;
 
@@ -283,6 +284,7 @@ impl State {
             downloading: 0,
             browsers_open: 0,
             closing: false,
+            selftest: std::env::args().any(|a| a == "--logit-selftest"),
         }
     }
     fn home_url(&self) -> String {
@@ -404,7 +406,7 @@ impl State {
         let urls: Vec<&str> = self
             .tabs
             .iter()
-            .filter(|t| !t.incognito)
+            .filter(|t| !t.incognito && !t.url.starts_with("logit:"))
             .map(|t| t.url.as_str())
             .collect();
         let _ = std::fs::write(data_dir().join("sesion.txt"), urls.join("\n"));
@@ -689,7 +691,13 @@ fn navigate(shared: &Shared, idx: usize, url: &str) {
         st.save_session();
         st.real_url(url)
     };
-    let browser = shared.lock().unwrap().tabs[idx].browser.clone();
+    let browser = {
+        let st = shared.lock().unwrap();
+        st.tabs[idx]
+            .browser
+            .clone()
+            .or_else(|| st.tabs[idx].view.as_ref().and_then(|v| v.browser()))
+    };
     if let Some(b) = browser {
         if let Some(frame) = b.main_frame() {
             frame.load_url(Some(&CefString::from(real.as_str())));
@@ -837,7 +845,13 @@ fn command(shared: &Shared, msg: &str) {
             }
         }
         "extensions" => add_tab(shared, "chrome://extensions".into(), true, false),
-        "welcome" => add_tab(shared, "logit:welcome".into(), true, false),
+        "welcome" => {
+            let existing = shared.lock().unwrap().tabs.iter().position(|t| t.url == "logit:welcome");
+            match existing {
+                Some(i) => switch_tab(shared, i),
+                None => add_tab(shared, "logit:welcome".into(), true, false),
+            }
+        }
         "defaultbrowser" => register_default_browser(),
         "webstore" => add_tab(
             shared,
@@ -1199,6 +1213,19 @@ wrap_load_handler! {
             drop(st);
             push_state(&self.inner);
         }
+        fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: i32) {
+            if self.is_toolbar { return; }
+            let (Some(browser), Some(frame)) = (browser, frame) else { return };
+            if frame.is_main() == 0 { return; }
+            let url = CefString::from(&frame.url()).to_string();
+            let st = self.inner.lock().unwrap();
+            if st.selftest && url.contains("example.com") {
+                let tabs = st.tabs.len();
+                let welcome = st.tabs.iter().filter(|t| t.url == "logit:welcome").count();
+                drop(st);
+                log_line(&format!("autoprueba: carga ok {url} pestanas={tabs} bienvenidas={welcome}"));
+            }
+        }
     }
 }
 
@@ -1300,7 +1327,17 @@ wrap_request_handler! {
                 return 0;
             }
             let url = CefString::from(&request.url()).to_string();
-            let Some(cmd) = url.strip_prefix("logit-cmd:") else {
+            // Puente barra->Rust: https://logit.invalid/cmd?m=... (un esquema
+            // inventado logit-cmd: nunca llegaba a on_before_browse en Chrome
+            // runtime: ningún botón funcionaba en la 2.0.7).
+            let cmd_owned;
+            let cmd = if let Some(rest) = url.strip_prefix("https://logit.invalid/cmd?m=") {
+                cmd_owned = rest.to_string();
+                &cmd_owned
+            } else if let Some(rest) = url.strip_prefix("logit-cmd:") {
+                cmd_owned = rest.to_string();
+                &cmd_owned
+            } else {
                 return 0;
             };
             // Seguridad: una web normal no puede mandar comandos. Solo la
@@ -1314,7 +1351,10 @@ wrap_request_handler! {
                     .unwrap_or(false)
             };
             if allowed {
-                command(&self.inner, &urldecode(cmd));
+                let decoded = urldecode(cmd);
+                let kind = decoded.split(':').next().unwrap_or("").to_string();
+                log_line(&format!("comando recibido: {kind}"));
+                command(&self.inner, &decoded);
             }
             1 // cancela la navegación a logit-cmd:
         }
@@ -1578,30 +1618,51 @@ wrap_window_delegate! {
                     urls.push(arg);
                 }
             }
-            if urls.is_empty() && restaurar {
+            if urls.is_empty() && restaurar && !first_run {
                 if let Ok(txt) = std::fs::read_to_string(data_dir().join("sesion.txt")) {
-                    urls = txt
-                        .lines()
-                        .map(|l| l.trim().to_string())
-                        .filter(|l| !l.is_empty())
-                        .take(20)
-                        .collect();
+                    for l in txt.lines() {
+                        let u = l.trim().to_string();
+                        if !u.is_empty() && !u.starts_with("logit:") && !urls.contains(&u) {
+                            urls.push(u);
+                        }
+                        if urls.len() >= 20 { break; }
+                    }
                 }
             }
-            if urls.is_empty() {
-                urls.push(self.inner.lock().unwrap().home_url());
-            }
-            for (i, u) in urls.into_iter().enumerate() {
-                add_tab(&self.inner, u, i == 0 && !first_run, false);
-            }
             if first_run {
+                // Una sola pestaña de bienvenida, y marcada vista ya: aunque
+                // no pulse nada, no vuelve a salir ni se acumula en sesión.
+                {
+                    let mut st = self.inner.lock().unwrap();
+                    st.cfg.bienvenida = true;
+                    save_config(&st.cfg);
+                }
                 add_tab(&self.inner, "logit:welcome".into(), true, false);
             } else {
+                if urls.is_empty() {
+                    urls.push(self.inner.lock().unwrap().home_url());
+                }
+                for (i, u) in urls.into_iter().enumerate() {
+                    add_tab(&self.inner, u, i == 0, false);
+                }
                 show_active(&self.inner);
             }
+            set_logit_window_icon(&window);
             window.show();
             window.activate();
             log_line("arranque completo");
+            if self.inner.lock().unwrap().selftest {
+                log_line("autoprueba: inicio");
+                let inner = self.inner.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let mut task = SelfTestTask::new(inner.clone(), 1);
+                    post_task(ThreadId::UI, Some(&mut task));
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let mut task = SelfTestTask::new(inner, 2);
+                    post_task(ThreadId::UI, Some(&mut task));
+                });
+            }
         }
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             let mut st = self.inner.lock().unwrap();
@@ -1620,6 +1681,81 @@ wrap_window_delegate! {
         }
         fn window_runtime_style(&self) -> RuntimeStyle {
             RuntimeStyle::CHROME
+        }
+    }
+}
+
+/// Icono propio en la ventana/barra de tareas (antes salía el de Chromium):
+/// se extraen los PNG del .ico incrustado en base64 y se fijan en la ventana.
+fn set_logit_window_icon(window: &Window) {
+    fn b64val(c: u8) -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = include_str!("../assets/icon.ico.b64")
+        .bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let mut ico = Vec::new();
+    for chunk in clean.chunks(4) {
+        let mut acc: u32 = 0;
+        let mut n = 0usize;
+        for &c in chunk {
+            if c == b'=' { break; }
+            match b64val(c) { Some(v) => { acc = (acc << 6) | v as u32; n += 1; } None => return }
+        }
+        for k in 0..n.saturating_sub(1) {
+            ico.push((acc >> (6 * n - 8 * (k + 1))) as u8);
+        }
+    }
+    if ico.len() < 6 { return; }
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    let Some(mut image) = image_create() else { return };
+    let mut added = 0;
+    for i in 0..count {
+        let e = 6 + i * 16;
+        if e + 16 > ico.len() { break; }
+        let size = u32::from_le_bytes([ico[e + 8], ico[e + 9], ico[e + 10], ico[e + 11]]) as usize;
+        let off = u32::from_le_bytes([ico[e + 12], ico[e + 13], ico[e + 14], ico[e + 15]]) as usize;
+        if off + size <= ico.len() && ico[off..off + 4] == [0x89, b'P', b'N', b'G'] {
+            added += image.add_png(1.0, Some(&ico[off..off + size]));
+        }
+    }
+    if added > 0 {
+        window.set_window_icon(Some(&mut image.clone()));
+        window.set_window_app_icon(Some(&mut image));
+        log_line("icono de ventana: Logit fijado");
+    }
+}
+
+wrap_task! {
+    struct SelfTestTask {
+        inner: Shared,
+        step: i32,
+    }
+    impl Task {
+        fn execute(&self) {
+            // Simula clics reales en la barra: su JS send() debe llegar a
+            // Rust por el puente y navegar de verdad.
+            let tb = self.inner.lock().unwrap().toolbar_browser.clone();
+            let js = match self.step {
+                1 => "send('newtab')",
+                _ => "send('go:example.com')",
+            };
+            log_line(&format!("autoprueba: paso {} ({js})", self.step));
+            if let Some(b) = tb {
+                if let Some(f) = b.main_frame() {
+                    f.execute_java_script(
+                        Some(&CefString::from(js)),
+                        Some(&CefString::from("logit://toolbar")),
+                        0,
+                    );
+                }
+            }
         }
     }
 }
@@ -1657,6 +1793,10 @@ wrap_app! {
             // Chrome runtime: extensiones como en Chrome.
             cmd.append_switch(Some(&CefString::from("enable-chrome-runtime")));
             let dirs = extension_dirs();
+            log_line(&format!(
+                "extensiones a cargar: {}",
+                dirs.iter().filter_map(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>().join(",")
+            ));
             if !dirs.is_empty() {
                 let joined = dirs
                     .iter()
@@ -1783,7 +1923,7 @@ fn main() {
     };
     let is_browser_process = cmd_line.has_switch(Some(&CefString::from("type"))) != 1;
     if is_browser_process {
-        log_line("arranque 2.0.6: proceso principal");
+        log_line("arranque 2.0.7: proceso principal");
     }
     let shared: Shared = Arc::new(Mutex::new(State::new()));
     let mut app = LogitApp::new(shared.clone());
@@ -1796,7 +1936,7 @@ fn main() {
 
     let profile = data_dir().join("perfil-cef");
     let _ = std::fs::create_dir_all(&profile);
-    let settings = Settings {
+    let mut settings = Settings {
         no_sandbox: 1,
         cache_path: CefString::from(profile.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(data_dir().to_string_lossy().as_ref()),
@@ -1806,7 +1946,11 @@ fn main() {
         background_color: 0xFF14161A,
         ..Default::default()
     };
-    log_line("arranque 2.0.6: inicializando CEF");
+    #[cfg(windows)]
+    {
+        settings.chrome_app_icon_id = 1;
+    }
+    log_line("arranque 2.0.7: inicializando CEF");
     assert_eq!(
         initialize(
             Some(args.as_main_args()),

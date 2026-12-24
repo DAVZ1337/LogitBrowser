@@ -49,6 +49,7 @@ body{background:__BG__;color:__TEXT__;overflow:hidden;height:100vh;display:flex;
  <input id="addr" spellcheck="false" autocomplete="off" placeholder="Buscar o escribir una dirección">
  <button class="btn" id="star" style="__SHOWSTAR__" title="Guardar marcador (Ctrl+D)" onclick="send('bookmark')"><svg viewBox="0 0 24 24"><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z"/></svg></button>
  <button class="btn" title="Descargas" onclick="cmd('downloads')"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg><span id="dlbadge"></span></button>
+ <button class="btn" title="Extensiones (uBlock Origin Lite)" onclick="cmd('extensions')"><svg viewBox="0 0 24 24"><path d="M9 4a2 2 0 1 1 4 0v3h7v7h-3a2 2 0 1 0 0 4h3v2H9v-2a2 2 0 1 0-4 0H4V9h5z"/></svg></button>
  <button class="btn" title="Menú" onclick="toggleMenu()"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>
 </div>
 <div id="bmbar"></div>
@@ -76,7 +77,7 @@ body{background:__BG__;color:__TEXT__;overflow:hidden;height:100vh;display:flex;
  <button class="mi" onclick="cmd('print')">Imprimir <small>Ctrl+P</small></button>
  <button class="mi" onclick="cmd('fullscreen')">Pantalla completa <small>F11</small></button>
  <div class="sep"></div>
- <button class="mi" onclick="cmd('extensions')">Extensiones</button>
+ <button class="mi" onclick="cmd('extensions')">Extensiones · uBlock Origin Lite</button>
  <button class="mi" onclick="cmd('webstore')">Chrome Web Store</button>
  <div class="sep"></div>
  <button class="mi" onclick="cmd('welcome')">Bienvenida</button>
@@ -90,7 +91,7 @@ body{background:__BG__;color:__TEXT__;overflow:hidden;height:100vh;display:flex;
 </div>
 <div id="load"></div>
 <script>
-const send=m=>{location.href='logit-cmd:'+encodeURIComponent(m);};
+const send=m=>{location.href='https://logit.invalid/cmd?m='+encodeURIComponent(m);};
 const $=id=>document.getElementById(id);
 const addr=$('addr');
 let overlay=0, tabMenuIdx=0;
