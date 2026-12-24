@@ -89,7 +89,7 @@ jobs:
           }
           Copy-Item extensions/README.md dist/app/extensions/
           @"
-          Logit Browser 2.0.6 (CEF 158, Chrome runtime)
+          Logit Browser 2.0.7 (CEF 158, Chrome runtime)
           Commit: $env:GITHUB_SHA
           Fecha: $(Get-Date -Format o)
           Rust: $(rustc --version)
@@ -131,11 +131,11 @@ jobs:
           $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LogitBrowser' -ErrorAction SilentlyContinue
           if (-not $reg) { $fallos += "Falta la clave de desinstalación en HKCU" }
           else { Write-Host "OK registro de desinstalación: $($reg.DisplayName) $($reg.DisplayVersion)" }
-          $app = Start-Process (Join-Path $inst 'LogitBrowser.exe') -PassThru
+          $app = Start-Process (Join-Path $inst 'LogitBrowser.exe') -ArgumentList '--logit-selftest' -PassThru
           $log = Join-Path $env:APPDATA 'LogitBrowser\logitbrowser.log'
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
-            if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'arranque completo' -Quiet)) { break }
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'autoprueba: carga ok' -Quiet)) { break }
           }
           Start-Sleep -Seconds 5
           $alive = Get-Process -Id $app.Id -ErrorAction SilentlyContinue
@@ -145,6 +145,12 @@ jobs:
             Get-Content $log
             if (-not (Select-String -Path $log -Pattern 'ventana visible=1' -Quiet)) { $fallos += "La ventana no consta visible en el log" }
             if (-not (Select-String -Path $log -Pattern 'arranque completo' -Quiet)) { $fallos += "El log no llega a 'arranque completo' (cuelgue en el arranque)" }
+            if (-not (Select-String -Path $log -Pattern 'comando recibido: newtab' -Quiet)) { $fallos += "El puente barra->Rust no recibió el comando newtab" }
+            if (-not (Select-String -Path $log -Pattern 'comando recibido: go' -Quiet)) { $fallos += "El puente barra->Rust no recibió el comando go" }
+            if (-not (Select-String -Path $log -Pattern 'autoprueba: carga ok' -Quiet)) { $fallos += "La navegación de autoprueba no cargó example.com" }
+            if (-not (Select-String -Path $log -Pattern 'bienvenidas=[01]( |$)' -Quiet)) { $fallos += "Bienvenida duplicada en autoprueba" }
+            if (-not (Select-String -Path $log -Pattern 'icono de ventana: Logit fijado' -Quiet)) { $fallos += "No se fijó el icono Logit de ventana" }
+            if (-not (Select-String -Path $log -Pattern 'extensiones a cargar: .*ublock' -Quiet)) { $fallos += "uBlock no consta entre las extensiones a cargar" }
           }
           if ($alive) {
             $alive.Refresh()
