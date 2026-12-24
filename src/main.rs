@@ -265,6 +265,7 @@ struct State {
     browsers_open: i32,
     closing: bool,
     selftest: bool,
+    shown: Option<usize>, // pestaña cuya vista ya está en la ventana
 }
 type Shared = Arc<Mutex<State>>;
 
@@ -286,6 +287,7 @@ impl State {
             browsers_open: 0,
             closing: false,
             selftest: std::env::args().any(|a| a == "--logit-selftest"),
+            shown: None,
         }
     }
     fn home_url(&self) -> String {
@@ -523,8 +525,9 @@ fn make_view(
         background_color: 0xFF14161A,
         ..Default::default()
     };
+    let url_txt = url.to_string();
     let url = CefString::from(url);
-    if incognito {
+    let view = if incognito {
         // Contexto en memoria: sin cookies ni historial en disco.
         let ctx_settings = RequestContextSettings::default();
         let mut ctx = request_context_create_context(Some(&ctx_settings), None);
@@ -545,7 +548,15 @@ fn make_view(
             None,
             Some(&mut delegate),
         )
-    }
+    };
+    log_line(&format!(
+        "make_view toolbar={is_toolbar} chrome={} view={} browser_inmediato={} url={}",
+        style == RuntimeStyle::CHROME,
+        view.is_some(),
+        view.as_ref().map(|v| v.browser().is_some()).unwrap_or(false),
+        if url_txt.starts_with("data:") { format!("data:({} bytes)", url_txt.len()) } else { url_txt.chars().take(80).collect() }
+    ));
+    view
 }
 
 fn set_flex(window: &Window, view: &BrowserView, flex: i32) {
@@ -566,10 +577,10 @@ fn ensure_tab_view(shared: &Shared, idx: usize) {
     }
     // Pestañas de contenido en estilo Chrome: extensiones de verdad.
     let view = make_view(shared, &url, RuntimeStyle::CHROME, incognito, false);
+    // NO tocar chrome_toolbar aquí: antes de añadir la vista a la ventana
+    // el browser Chrome aún no existe y tocarla puede impedir su creación.
+    // Se oculta en ensure_browser() cuando el browser ya existe.
     if let Some(view) = view {
-        if let Some(tb) = view.chrome_toolbar() {
-            tb.set_visible(0); // ya tenemos barra propia
-        }
         shared.lock().unwrap().tabs[idx].view = Some(view);
     }
 }
@@ -577,6 +588,17 @@ fn ensure_tab_view(shared: &Shared, idx: usize) {
 fn show_active(shared: &Shared) {
     let active = shared.lock().unwrap().active;
     ensure_tab_view(shared, active);
+    if shared.lock().unwrap().shown == Some(active) {
+        // Ya está en la ventana: quitarla y re-añadirla puede cancelar la
+        // creación del browser Chrome (v2.0.7: browser nunca aparecía).
+        log_line(&format!("show_active: pestana={active} ya mostrada, sin re-anadir"));
+        if let Some(w) = shared.lock().unwrap().window.clone() {
+            w.layout();
+        }
+        ensure_browser(shared, active, 0);
+        push_state(shared);
+        return;
+    }
     // Clonar handles y SOLTAR el lock antes de tocar CEF: add_child_view y
     // layout disparan preferred_size (que toma el lock) en el mismo hilo.
     let (window, view) = {
@@ -598,9 +620,75 @@ fn show_active(shared: &Shared) {
         window.add_child_view(Some(&mut v));
         set_flex(&window, &view, 1);
         view.request_focus();
+        shared.lock().unwrap().shown = Some(active);
+        log_line(&format!(
+            "show_active: pestana={active} anadida hijos={} browser={}",
+            window.child_view_count(),
+            view.browser().is_some()
+        ));
     }
     window.layout();
+    ensure_browser(shared, active, 0);
     push_state(shared);
+}
+
+/// Espera activa (sin bloquear la UI) a que la vista tenga browser real:
+/// consulta view.browser() cada 500 ms hasta ~10 s. Al aparecer, oculta la
+/// barra de Chrome, guarda el browser y aplica la URL pendiente si la hay.
+/// No depende solo de on_after_created, que en Chrome runtime puede no
+/// llegar a nuestro LifeSpanHandler para vistas de contenido.
+fn ensure_browser(shared: &Shared, idx: usize, attempt: i32) {
+    let (view, pending) = {
+        let st = shared.lock().unwrap();
+        match st.tabs.get(idx) {
+            Some(t) => (t.view.clone(), t.pending_url.clone()),
+            None => return,
+        }
+    };
+    let browser = view.as_ref().and_then(|v| v.browser());
+    match browser {
+        Some(b) => {
+            if let Some(v) = &view {
+                if let Some(tb) = v.chrome_toolbar() {
+                    tb.set_visible(0); // barra propia, sin duplicar la de Chrome
+                }
+            }
+            let pending = {
+                let mut st = shared.lock().unwrap();
+                if idx < st.tabs.len() {
+                    st.tabs[idx].browser = Some(b.clone());
+                    st.tabs[idx].pending_url.take()
+                } else {
+                    None
+                }
+            };
+            log_line(&format!(
+                "ensure_browser: pestana={idx} browser=si intento={attempt} pendiente={}",
+                pending.is_some()
+            ));
+            if let Some(url) = pending {
+                if let Some(frame) = b.main_frame() {
+                    frame.load_url(Some(&CefString::from(url.as_str())));
+                }
+            }
+        }
+        None => {
+            if attempt == 0 || attempt % 4 == 0 {
+                log_line(&format!(
+                    "ensure_browser: pestana={idx} browser=no intento={attempt} pendiente={}",
+                    pending.is_some()
+                ));
+            }
+            if attempt < 20 {
+                let mut task = EnsureBrowserTask::new(shared.clone(), idx, attempt + 1);
+                post_delayed_task(ThreadId::UI, Some(&mut task), 500);
+            } else {
+                log_line(&format!(
+                    "ensure_browser: pestana={idx} SIN browser tras 10 s (vista en ventana pero CEF no lo crea)"
+                ));
+            }
+        }
+    }
 }
 fn add_tab(shared: &Shared, url: String, activate: bool, incognito: bool) {
     {
@@ -657,6 +745,7 @@ fn close_tab(shared: &Shared, idx: usize) {
             return;
         }
         let tab = st.tabs.remove(idx);
+        st.shown = None;
         if !tab.url.starts_with("logit:") {
             st.closed.push(tab.url.clone());
         }
@@ -719,8 +808,9 @@ fn navigate(shared: &Shared, idx: usize, url: &str) {
             // en silencio y la pestaña se quedaba pensando).
             shared.lock().unwrap().tabs[idx].pending_url = Some(real);
             if shared.lock().unwrap().active == idx {
-                show_active(shared);
+                show_active(shared); // ya mostrada: solo layout + reintento
             }
+            ensure_browser(shared, idx, 0);
         }
     }
     push_state(shared);
@@ -1323,6 +1413,11 @@ wrap_life_span_handler! {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
             let browser = browser.clone();
+            log_line(&format!(
+                "on_after_created toolbar={} id={}",
+                self.is_toolbar,
+                browser.identifier()
+            ));
             let mut st = self.inner.lock().unwrap();
             st.browsers_open += 1;
             if self.is_toolbar {
@@ -1572,7 +1667,9 @@ wrap_browser_view_delegate! {
                     height: st.cfg.toolbar_h() + st.overlay,
                 }
             } else {
-                Size { width: 0, height: 0 }
+                // 0x0 puede hacer que CEF no cree el browser Chrome
+                // hasta tener tamaño: dar tamaño real, flex manda luego.
+                Size { width: 1280, height: 720 }
             }
         }
     }
@@ -1835,6 +1932,19 @@ wrap_task! {
                     );
                 }
             }
+        }
+    }
+}
+
+wrap_task! {
+    struct EnsureBrowserTask {
+        inner: Shared,
+        idx: usize,
+        attempt: i32,
+    }
+    impl Task {
+        fn execute(&self) {
+            ensure_browser(&self.inner, self.idx, self.attempt);
         }
     }
 }
