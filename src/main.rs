@@ -247,6 +247,7 @@ struct Tab {
     incognito: bool,
     favicon: String,
     zoom: f64,
+    pending_url: Option<String>, // navegación pedida antes de que exista el browser
 }
 struct State {
     cfg: Config,
@@ -623,6 +624,7 @@ fn add_tab(shared: &Shared, url: String, activate: bool, incognito: bool) {
             loading: false,
             incognito,
             zoom: 0.0,
+            pending_url: None,
         });
         if activate {
             st.active = st.tabs.len() - 1;
@@ -691,16 +693,34 @@ fn navigate(shared: &Shared, idx: usize, url: &str) {
         st.save_session();
         st.real_url(url)
     };
-    let browser = {
+    let (browser, selftest) = {
         let st = shared.lock().unwrap();
-        st.tabs[idx]
-            .browser
-            .clone()
-            .or_else(|| st.tabs[idx].view.as_ref().and_then(|v| v.browser()))
+        (
+            st.tabs[idx]
+                .view
+                .as_ref()
+                .and_then(|v| v.browser())
+                .or_else(|| st.tabs[idx].browser.clone()),
+            st.selftest,
+        )
     };
-    if let Some(b) = browser {
-        if let Some(frame) = b.main_frame() {
-            frame.load_url(Some(&CefString::from(real.as_str())));
+    if selftest {
+        log_line(&format!("autoprueba: go destino={real} browser={}", browser.is_some()));
+    }
+    match browser {
+        Some(b) => {
+            if let Some(frame) = b.main_frame() {
+                frame.load_url(Some(&CefString::from(real.as_str())));
+            }
+        }
+        None => {
+            // La vista existe pero CEF aún no creó su browser: guardar la
+            // navegación y aplicarla en on_after_created (antes se perdía
+            // en silencio y la pestaña se quedaba pensando).
+            shared.lock().unwrap().tabs[idx].pending_url = Some(real);
+            if shared.lock().unwrap().active == idx {
+                show_active(shared);
+            }
         }
     }
     push_state(shared);
@@ -708,7 +728,12 @@ fn navigate(shared: &Shared, idx: usize, url: &str) {
 
 fn active_browser(shared: &Shared) -> Option<Browser> {
     let st = shared.lock().unwrap();
-    st.tabs.get(st.active).and_then(|t| t.browser.clone())
+    st.tabs.get(st.active).and_then(|t| {
+        t.view
+            .as_ref()
+            .and_then(|v| v.browser())
+            .or_else(|| t.browser.clone())
+    })
 }
 
 fn reload_toolbar(shared: &Shared) {
@@ -1074,9 +1099,16 @@ type OsEvent = sys::XEvent;
 
 fn tab_index_of(st: &State, browser: &Browser) -> Option<usize> {
     let id = browser.identifier();
-    st.tabs
-        .iter()
-        .position(|t| t.browser.as_ref().map(|b| b.identifier()) == Some(id))
+    // Asociación exacta por la vista: browsers internos de Chrome runtime
+    // o de extensiones no deben robar la pestaña activa.
+    st.tabs.iter().position(|t| {
+        t.view
+            .as_ref()
+            .and_then(|v| v.browser())
+            .map(|b| b.identifier())
+            == Some(id)
+            || t.browser.as_ref().map(|b| b.identifier()) == Some(id)
+    })
 }
 
 wrap_client! {
@@ -1213,17 +1245,44 @@ wrap_load_handler! {
             drop(st);
             push_state(&self.inner);
         }
-        fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: i32) {
+        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             if self.is_toolbar { return; }
-            let (Some(browser), Some(frame)) = (browser, frame) else { return };
+            let Some(frame) = frame else { return };
+            if frame.is_main() == 0 { return; }
+            if self.inner.lock().unwrap().selftest {
+                let url = CefString::from(&frame.url()).to_string();
+                log_line(&format!("autoprueba: load_start {}", &url[..url.len().min(120)]));
+            }
+        }
+        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, error_text: Option<&CefString>, failed_url: Option<&CefString>) {
+            if self.is_toolbar { return; }
+            let Some(frame) = frame else { return };
+            if frame.is_main() == 0 { return; }
+            if self.inner.lock().unwrap().selftest {
+                log_line(&format!(
+                    "autoprueba: load_error codigo={error_code:?} texto={} url={}",
+                    error_text.map(|t| t.to_string()).unwrap_or_default(),
+                    failed_url.map(|u| u.to_string()).unwrap_or_default()
+                ));
+            }
+        }
+        fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: i32) {
+            if self.is_toolbar { return; }
+            let (Some(_browser), Some(frame)) = (browser, frame) else { return };
             if frame.is_main() == 0 { return; }
             let url = CefString::from(&frame.url()).to_string();
             let st = self.inner.lock().unwrap();
-            if st.selftest && url.contains("example.com") {
+            if st.selftest {
                 let tabs = st.tabs.len();
                 let welcome = st.tabs.iter().filter(|t| t.url == "logit:welcome").count();
                 drop(st);
-                log_line(&format!("autoprueba: carga ok {url} pestanas={tabs} bienvenidas={welcome}"));
+                log_line(&format!("autoprueba: load_end status={http_status_code} pestanas={tabs} bienvenidas={welcome} url={}", &url[..url.len().min(120)]));
+                if url.starts_with("data:") {
+                    log_line("autoprueba: carga local ok");
+                }
+                if url.contains("example.com") {
+                    log_line(&format!("autoprueba: carga ok {url} pestanas={tabs} bienvenidas={welcome}"));
+                }
             }
         }
     }
@@ -1268,20 +1327,29 @@ wrap_life_span_handler! {
             st.browsers_open += 1;
             if self.is_toolbar {
                 st.toolbar_browser = Some(browser);
+                drop(st);
             } else {
-                // Asocia el browser a la pestaña activa sin browser o a la
-                // primera pestaña con vista y sin browser.
-                let active = st.active;
-                let idx = if st.tabs.get(active).map(|t| t.browser.is_none()) == Some(true) {
-                    Some(active)
-                } else {
-                    st.tabs.iter().position(|t| t.view.is_some() && t.browser.is_none())
-                };
+                // Asociación EXACTA por la vista dueña del browser. La
+                // heurística anterior (pestaña activa sin browser) dejaba
+                // que un browser interno/de extensión robara la pestaña y
+                // load_url fuera a parar a un browser que no es el visible.
+                let idx = tab_index_of(&st, &browser);
+                let mut pending = None;
                 if let Some(i) = idx {
-                    st.tabs[i].browser = Some(browser);
+                    st.tabs[i].browser = Some(browser.clone());
+                    pending = st.tabs[i].pending_url.take();
+                }
+                let selftest = st.selftest;
+                drop(st);
+                if selftest {
+                    log_line(&format!("autoprueba: browser creado pestana={idx:?} pendiente={}", pending.is_some()));
+                }
+                if let Some(url) = pending {
+                    if let Some(frame) = browser.main_frame() {
+                        frame.load_url(Some(&CefString::from(url.as_str())));
+                    }
                 }
             }
-            drop(st);
             push_state(&self.inner);
         }
         fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
@@ -1354,7 +1422,11 @@ wrap_request_handler! {
                 let decoded = urldecode(cmd);
                 let kind = decoded.split(':').next().unwrap_or("").to_string();
                 log_line(&format!("comando recibido: {kind}"));
-                command(&self.inner, &decoded);
+                // Diferir fuera de on_before_browse: ejecutar navegación
+                // (load_url/add_child_view) dentro del callback puede
+                // perderse o reentrar en CEF.
+                let mut task = CommandTask::new(self.inner.clone(), decoded);
+                post_task(ThreadId::UI, Some(&mut task));
             }
             1 // cancela la navegación a logit-cmd:
         }
@@ -1747,6 +1819,13 @@ wrap_task! {
                 _ => "send('go:example.com')",
             };
             log_line(&format!("autoprueba: paso {} ({js})", self.step));
+            if self.step == 2 {
+                let st = self.inner.lock().unwrap();
+                let tabs = st.tabs.len();
+                let welcome = st.tabs.iter().filter(|t| t.url == "logit:welcome").count();
+                drop(st);
+                log_line(&format!("autoprueba: pestanas={tabs} bienvenidas={welcome}"));
+            }
             if let Some(b) = tb {
                 if let Some(f) = b.main_frame() {
                     f.execute_java_script(
@@ -1756,6 +1835,18 @@ wrap_task! {
                     );
                 }
             }
+        }
+    }
+}
+
+wrap_task! {
+    struct CommandTask {
+        inner: Shared,
+        msg: String,
+    }
+    impl Task {
+        fn execute(&self) {
+            command(&self.inner, &self.msg);
         }
     }
 }
