@@ -1,0 +1,34 @@
+name: Publicar release v2.0.7
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LOGIT-BROWSER-Windows-x64
+          run-id: 51589570568
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artefacto
+      - name: Crear release v2.0.7
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          INST=$(find artefacto -name 'LogitBrowser-Instalador.exe' | head -1)
+          test -n "$INST"
+          gh release create v2.0.7 "$INST" --repo DAVZ1337/LogitBrowser --title "Logit Browser 2.0.7 — botones y navegación que funcionan" --notes "## Novedades
+
+          - Arreglado que ningún botón respondiera y que buscar no cargara nada.
+          - Una sola pestaña de bienvenida, sin acumularse al abrir.
+          - Icono de Logit Browser en la ventana, no el de Chromium.
+          - Diseño minimalista oscuro con identidad propia: pestañas redondeadas arriba y barra en píldora.
+          - uBlock Origin Lite visible en la página de extensiones.
+          - Verificación automática antes de publicar: instalación, iconos, botones, nueva pestaña, navegación real y ventana pintada que responde.
+
+          ## Instalación
+
+          Descarga **LogitBrowser-Instalador.exe** en Assets, ejecútalo y sigue el asistente. No necesita permisos de administrador.
+
+          Si Windows SmartScreen avisa, pulsa «Más información» y después «Ejecutar de todas formas»: es porque el instalador no lleva firma digital."
