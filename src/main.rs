@@ -614,14 +614,28 @@ fn show_active(shared: &Shared) {
                 }
             }
         }
-        let mut st = shared.lock().unwrap();
-        for (i, t) in st.tabs.iter_mut().enumerate() {
-            if i != active {
-                t.view = None;
-                t.browser = None;
+        // Recoger vistas/browsers de pestañas dormidas y soltarlos FUERA
+        // del lock: soltarlos dentro dispara on_before_close en este
+        // mismo hilo, que intenta tomar el Mutex -> deadlock (ej. 24,
+        // cuelgue al pulsar nueva pestaña).
+        let mut dropped_views = Vec::new();
+        let mut dropped_browsers = Vec::new();
+        {
+            let mut st = shared.lock().unwrap();
+            for (i, t) in st.tabs.iter_mut().enumerate() {
+                if i != active {
+                    if let Some(v) = t.view.take() {
+                        dropped_views.push(v);
+                    }
+                    if let Some(b) = t.browser.take() {
+                        dropped_browsers.push(b);
+                    }
+                }
             }
+            st.shown = None;
         }
-        st.shown = None;
+        drop(dropped_views);
+        drop(dropped_browsers);
     }
     ensure_tab_view(shared, active);
     if shared.lock().unwrap().shown == Some(active) {
@@ -690,15 +704,16 @@ fn ensure_browser(shared: &Shared, idx: usize, attempt: i32) {
                     tb.set_visible(0); // barra propia, sin duplicar la de Chrome
                 }
             }
-            let pending = {
+            let (pending, old_browser) = {
                 let mut st = shared.lock().unwrap();
                 if idx < st.tabs.len() {
-                    st.tabs[idx].browser = Some(b.clone());
-                    st.tabs[idx].pending_url.take()
+                    let old = std::mem::replace(&mut st.tabs[idx].browser, Some(b.clone()));
+                    (st.tabs[idx].pending_url.take(), old)
                 } else {
-                    None
+                    (None, None)
                 }
             };
+            drop(old_browser);
             log_line(&format!(
                 "ensure_browser: pestana={idx} browser=si intento={attempt} pendiente={}",
                 pending.is_some()
@@ -778,8 +793,9 @@ fn switch_tab(shared: &Shared, idx: usize) {
 }
 
 fn close_tab(shared: &Shared, idx: usize) {
-    let mut browser_to_close = None;
-    {
+    // Sacar la pestaña y soltar su vista/browser FUERA del lock (soltarlos
+    // dentro puede disparar on_before_close -> deadlock, ej. 24).
+    let (mut tab, empty) = {
         let mut st = shared.lock().unwrap();
         if idx >= st.tabs.len() {
             return;
@@ -789,27 +805,30 @@ fn close_tab(shared: &Shared, idx: usize) {
         if !tab.url.starts_with("logit:") {
             st.closed.push(tab.url.clone());
         }
-        browser_to_close = tab.browser.clone();
-        if st.tabs.is_empty() {
-            drop(st);
-            let home = shared.lock().unwrap().home_url();
-            add_tab(shared, home, true, false);
-        } else {
-            if st.active >= st.tabs.len() {
-                st.active = st.tabs.len() - 1;
-            } else if idx < st.active {
-                st.active -= 1;
-            }
-            st.save_session();
-            drop(st);
-            show_active(shared);
+        if st.active >= st.tabs.len() && !st.tabs.is_empty() {
+            st.active = st.tabs.len() - 1;
+        } else if idx < st.active {
+            st.active -= 1;
         }
+        st.save_session();
+        let empty = st.tabs.is_empty();
+        (tab, empty)
+    };
+    let browser_to_close = tab.browser.take();
+    let view_to_drop = tab.view.take();
+    drop(tab);
+    if empty {
+        let home = shared.lock().unwrap().home_url();
+        add_tab(shared, home, true, false);
+    } else {
+        show_active(shared);
     }
     if let Some(b) = browser_to_close {
         if let Some(host) = b.host() {
             host.close_browser(1);
         }
     }
+    drop(view_to_drop);
 }
 
 fn navigate(shared: &Shared, idx: usize, url: &str) {
@@ -1486,12 +1505,14 @@ wrap_life_span_handler! {
                     browser.identifier()
                 ));
                 let mut pending = None;
+                let mut old_browser = None;
                 if let Some(i) = idx {
-                    st.tabs[i].browser = Some(browser.clone());
+                    old_browser = std::mem::replace(&mut st.tabs[i].browser, Some(browser.clone()));
                     pending = st.tabs[i].pending_url.take();
                 }
                 let selftest = st.selftest;
                 drop(st);
+                drop(old_browser);
                 if selftest {
                     log_line(&format!("autoprueba: browser creado pestana={idx:?} pendiente={}", pending.is_some()));
                 }
@@ -1509,15 +1530,21 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
             let id = browser.identifier();
-            let mut st = self.inner.lock().unwrap();
-            st.browsers_open -= 1;
-            for t in st.tabs.iter_mut() {
-                if t.browser.as_ref().map(|b| b.identifier()) == Some(id) {
-                    t.browser = None;
+            let mut dropped = Vec::new();
+            let quit = {
+                let mut st = self.inner.lock().unwrap();
+                st.browsers_open -= 1;
+                for t in st.tabs.iter_mut() {
+                    if t.browser.as_ref().map(|b| b.identifier()) == Some(id) {
+                        if let Some(b) = t.browser.take() {
+                            dropped.push(b);
+                        }
+                    }
                 }
-            }
-            if st.closing && st.browsers_open <= 0 {
-                drop(st);
+                st.closing && st.browsers_open <= 0
+            };
+            drop(dropped);
+            if quit {
                 quit_message_loop();
             }
         }
