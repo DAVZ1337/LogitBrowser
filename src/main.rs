@@ -1,10 +1,9 @@
-// Logit Browser 2.0 — versión CEF 158 (Chrome runtime).
-// Misma UI oscura minimalista estilo Helium y misma config local que la
-// versión WebView2 (%APPDATA%\LogitBrowser), pero con Chromium de verdad:
-// pestañas en estilo Chrome para que las extensiones funcionen
-// (chrome://extensions, Chrome Web Store, carpeta de extensiones propias).
-// La barra propia va en estilo Alloy para no duplicar la barra de Chrome;
-// su chrome_toolbar se oculta en las pestañas.
+// Logit Browser 2.0 — versión CEF 158.
+// UI oscura minimalista con identidad propia, inspirada en Helium, y
+// config local en %APPDATA%\LogitBrowser. Ventana y contenido en estilo
+// Alloy: las vistas Chrome nunca creaban su browser (ej. 19-23) y la
+// prioridad es que navegue de verdad. uBlock Origin Lite se carga con
+// --load-extension y su estado se ve en la página propia de extensiones.
 #![cfg_attr(
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
@@ -373,6 +372,16 @@ impl State {
                     .collect(),
                 "<button class=\"plain\" onclick=\"send('opendownloads')\">Abrir carpeta Descargas</button>".into(),
             ),
+            "extensions" => (
+                "Extensiones",
+                format!(
+                    "<div class=\"item\"><div class=\"tx\"><div class=\"t\">uBlock Origin Lite</div><div class=\"u\">{}</div></div><div class=\"when\">{}</div></div><div class=\"item\"><div class=\"tx\"><div class=\"t\">Carpeta de extensiones propias</div><div class=\"u\">{}</div></div></div>",
+                    if self.cfg.ublock { "Bloquea anuncios y rastreadores. Se carga al abrir el navegador." } else { "Desactivado en Ajustes. El cambio se aplica al reiniciar." },
+                    if self.cfg.ublock { "Activado" } else { "Apagado" },
+                    html_escape(&data_dir().join("extensiones").to_string_lossy())
+                ),
+                "<button class=\"plain\" onclick=\"send('extfolder')\">Abrir carpeta de extensiones</button>".into(),
+            ),
             _ => (
                 "Marcadores",
                 self.bookmarks
@@ -401,6 +410,7 @@ impl State {
             "logit:downloads" => data_uri(&self.list_html("downloads")),
             "logit:bookmarks" => data_uri(&self.list_html("bookmarks")),
             "logit:welcome" => data_uri(&self.welcome_html()),
+            "logit:extensions" => data_uri(&self.list_html("extensions")),
             other => other.to_string(),
         }
     }
@@ -579,11 +589,9 @@ fn ensure_tab_view(shared: &Shared, idx: usize) {
     if has_view {
         return;
     }
-    // Pestañas de contenido en estilo Chrome: extensiones de verdad.
-    let view = make_view(shared, &url, RuntimeStyle::CHROME, incognito, false, tab_id);
-    // NO tocar chrome_toolbar aquí: antes de añadir la vista a la ventana
-    // el browser Chrome aún no existe y tocarla puede impedir su creación.
-    // Se oculta en ensure_browser() cuando el browser ya existe.
+    // Contenido Alloy: crea browser y carga (como la barra). Las vistas
+    // Chrome nunca lo creaban pese a ventana Chrome y una sola vista.
+    let view = make_view(shared, &url, RuntimeStyle::ALLOY, incognito, false, tab_id);
     if let Some(view) = view {
         shared.lock().unwrap().tabs[idx].view = Some(view);
     }
@@ -727,7 +735,7 @@ fn add_tab(shared: &Shared, url: String, activate: bool, incognito: bool) {
             "logit:history" => "Historial".into(),
             "logit:downloads" => "Descargas".into(),
             "logit:bookmarks" => "Marcadores".into(),
-            "chrome://extensions" => "Extensiones".into(),
+            "logit:extensions" => "Extensiones".into(),
             "logit:welcome" => "Bienvenida".into(),
             u if u.starts_with("logit:") => "Nueva pestaña".into(),
             u => u.to_string(),
@@ -989,7 +997,7 @@ fn command(shared: &Shared, msg: &str) {
                 None => add_tab(shared, url, true, false),
             }
         }
-        "extensions" => add_tab(shared, "chrome://extensions".into(), true, false),
+        "extensions" => add_tab(shared, "logit:extensions".into(), true, false),
         "welcome" => {
             let existing = shared.lock().unwrap().tabs.iter().position(|t| t.url == "logit:welcome");
             match existing {
@@ -1763,7 +1771,7 @@ wrap_window_delegate! {
             window.show();
         }
         fn window_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::CHROME
+            RuntimeStyle::ALLOY
         }
     }
 }
@@ -1899,12 +1907,9 @@ wrap_window_delegate! {
             1
         }
         fn window_runtime_style(&self) -> RuntimeStyle {
-            // Ventana CHROME: una ventana Alloy solo puede alojar
-            // BrowserViews Alloy, así que el contenido Chrome nunca
-            // creaba su browser (ej. 22). La ventana Chrome admite la
-            // barra Alloy + UNA vista Chrome de contenido (show_active
-            // suelta la anterior antes de crear otra).
-            RuntimeStyle::CHROME
+            // Ventana Alloy con barra y contenido Alloy: combinación que
+            // sí crea browsers y carga páginas (ej. 19-23 en Chrome no).
+            RuntimeStyle::ALLOY
         }
     }
 }
