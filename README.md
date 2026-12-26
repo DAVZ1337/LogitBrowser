@@ -1,5 +1,5 @@
 # Logit Browser
-## = !NAVEGAODR EN PRUEBAS, ESTE NAVEGADOR PUEDA QUE VAYA MAL Y SENTIRSE MUY VACIO¡ =
+## !NAVEGAODR EN PRUEBAS, ESTE NAVEGADOR PUEDA QUE VAYA MAL Y SENTIRSE MUY VACIO¡
 Navegador para Windows escrito en **Rust** con **CEF 158** (Chromium) en
 modo Chrome runtime. Minimalista, oscuro, limpio y muy personalizable,
 con **extensiones de Chrome** de verdad y bloqueo de anuncios activado
